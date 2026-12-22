@@ -135,7 +135,8 @@
         }
         const u = this.bySystem[st.id] || null;
         nodes.set(st.id, {
-          id: st.id, label: st.label || st.id,
+          // compact, unique id on the canvas (full label lives in the hover tooltip / cards)
+          id: st.id, label: st.id,
           harness: harnessName(st.harness), bridge: isBridge(st.harness),
           online: !!st.online, latency: st.latency_ms,
           x, y, r: R, idx: i,
@@ -275,13 +276,20 @@
 
     _drawEdges(ctx, t, s) {
       const hv = this.hover;
+      const n = this.nodes.size;
+      // dense meshes: only the busiest few edges carry a visible badge (hover shows any edge's badge)
+      const ranked = this.edges.filter((e) => e.calls > 0).sort((a, b) => b.calls - a.calls);
+      const maxBadges = n <= 4 ? ranked.length : n <= 6 ? 5 : 4;
+      const badgeKeys = new Set(ranked.slice(0, maxBadges).map((e) => e.key));
       for (const e of this.edges) {
         const active = e.calls > 0;
         const hot = (hv && hv.type === "edge" && hv.key === e.key) ||
           (hv && hv.type === "node" && (hv.id === e.a || hv.id === e.b));
         const dim = !!hv && !hot;
+        // volume-weighted hierarchy: busy links glow and flow faster, quiet ones stay whisper-thin
+        const vol = clamp(Math.log2(1 + e.calls) / 5, 0, 1);
         const w = (active ? clamp(1 + Math.log2(1 + e.calls) * 0.55, 1, 4.2) : 1) * s;
-        const alpha = (active ? 0.32 : 0.09) * (dim ? 0.35 : 1);
+        const alpha = (active ? 0.10 + 0.26 * vol : 0.08) * (dim ? 0.35 : 1);
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(e.na.x, e.na.y);
@@ -290,16 +298,20 @@
         ctx.lineWidth = w + (hot ? 1.2 * s : 0);
         ctx.stroke();
         if (active) {
-          // ambient traffic flow — moving dashes, faster on busier routes
+          // ambient traffic flow — moving dashes, faster + brighter on busier routes
           ctx.beginPath();
           ctx.moveTo(e.na.x, e.na.y);
           ctx.quadraticCurveTo(e.ctrl.x, e.ctrl.y, e.nb.x, e.nb.y);
           ctx.setLineDash([2 * s, 12 * s]);
           ctx.lineDashOffset = -t * clamp(14 + e.calls * 1.3, 14, 48) * s;
-          ctx.strokeStyle = `rgba(150,222,255,${0.30 * (dim ? 0.3 : 1)})`;
+          ctx.strokeStyle = `rgba(150,222,255,${(0.07 + 0.23 * vol) * (dim ? 0.3 : 1)})`;
           ctx.lineWidth = Math.min(2 * s, w);
           ctx.stroke();
           ctx.setLineDash([]);
+          if (!badgeKeys.has(e.key) && !hot) {
+            ctx.restore();
+            continue;
+          }
           // calls badge — placed on the curve where it clears node discs and label boxes
           const p = this._labelPoint(e, s);
           const txt = `${e.calls} call${e.calls === 1 ? "" : "s"}`;
@@ -399,7 +411,7 @@
       // labels
       const maxW = Math.max(64 * s, Math.min(190 * s, 2 * Math.min(x - 8, this.W - x - 8)));
       const sub = on
-        ? (node.latency != null ? `${node.latency} ms` : "online · " + node.harness)
+        ? (node.latency != null ? `${node.latency} ms` : "online")
         : "offline";
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";

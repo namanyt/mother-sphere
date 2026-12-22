@@ -181,7 +181,10 @@
   }
 
   function renderRoutes() {
+    const live = new Set((state.systems || []).map((s) => s.id));
     const routes = Object.values((state.stats || {}).by_route || {})
+      // hide routes whose endpoint lines no longer exist (old test/removed systems) — CDR keeps them
+      .filter((r) => { const p = String(r.route || "").split(" ⇄ "); return p.length === 2 && live.has(p[0]) && live.has(p[1]); })
       .sort((a, b) => (b.calls || 0) - (a.calls || 0));
     if (!routes.length) {
       $("routes").innerHTML = `<div class="routes-empty">No routes yet — one appears after the first message between two lines.</div>`;
@@ -302,33 +305,59 @@
     return !!(s && harnessInfo(s).bridge);
   }
 
+  const openCards = new Set(); // collapsed by default — click a line to expand its details
+
+  function toggleLineCard(sid) {
+    if (openCards.has(sid)) openCards.delete(sid); else openCards.add(sid);
+    renderSystems();
+  }
+
   function lineCard(s) {
     const h = harnessInfo(s);
+    const open = openCards.has(s.id);
     const u = ((state.stats || {}).by_system || {})[s.id] || null;
     const outN = u ? (u.answered_out || 0) + (u.failed_out || 0) : 0;
     const okPct = outN ? Math.round(((u.answered_out || 0) / outN) * 100) + "%" : "—";
     const tok = u ? (u.tokens_in || 0) + (u.tokens_out || 0) : 0;
-    const cells = [
-      statCell("Sent", u ? u.sent : "—", "Messages sent by this line"),
-      statCell("Received", u ? u.received : "—", "Messages received by this line"),
-      statCell("Answered", okPct, "Share of outbound messages that got an answer"),
-      statCell("Avg reply", u && u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—", "Average reply time of this line's replies"),
-      statCell("Tokens", fmtTokens(tok), "Tokens spent answering (input + output)"),
-      statCell("Spend", fmtCost(u && u.cost_usd), "Model cost for this line's replies"),
-    ].join("");
-    return `<article class="line-card${s.online ? "" : " offline"}">
-      <header class="line-head">
+    const avgTxt = u && u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—";
+    const head = `<div class="line-head line-toggle" role="button" tabindex="0" aria-expanded="${open}" data-toggle="${esc(s.id)}" title="${open ? "Collapse" : "Expand"} ${esc(s.label || s.id)}">
         <span class="led ${s.online ? "on" : "off"}" title="${s.online ? "Online" : "Offline"}"></span>
         <h3 class="line-name">${esc(s.label || s.id)}<span class="line-id">${esc(s.id)}</span></h3>
         <span class="line-harness${h.bridge ? " bridge" : ""}" title="${esc(h.title)}">${esc(h.label)}</span>
         <span class="line-lat">${s.online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</span>
-      </header>
-      <p class="line-intro">${esc(s.introduction || "")}</p>
-      ${s.status ? `<p class="line-status">${esc(s.status)}</p>` : ""}
-      <dl class="line-stats">${cells}</dl>
-      ${planMeters(s.plan)}
-      ${modelRow(s)}
-      ${(s.tags || []).length ? `<div class="tags">${s.tags.slice(0, 6).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
+        <span class="line-chev" aria-hidden="true">▾</span>
+      </div>`;
+    let body;
+    if (open) {
+      const cells = [
+        statCell("Sent", u ? u.sent : "—", "Messages sent by this line"),
+        statCell("Received", u ? u.received : "—", "Messages received by this line"),
+        statCell("Answered", okPct, "Share of outbound messages that got an answer"),
+        statCell("Avg reply", avgTxt, "Average reply time of this line's replies"),
+        statCell("Tokens", fmtTokens(tok), "Tokens spent answering (input + output)"),
+        statCell("Spend", fmtCost(u && u.cost_usd), "Model cost for this line's replies"),
+      ].join("");
+      body = `<p class="line-intro">${esc(s.introduction || "")}</p>
+        ${s.status ? `<p class="line-status">${esc(s.status)}</p>` : ""}
+        <dl class="line-stats">${cells}</dl>
+        ${planMeters(s.plan)}
+        ${modelRow(s)}
+        ${(s.tags || []).length ? `<div class="tags">${s.tags.slice(0, 6).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}`;
+    } else {
+      const line1 = s.status
+        ? `<p class="line-status line-status-inline">${esc(s.status)}</p>`
+        : `<p class="line-intro line-intro-inline">${esc(s.introduction || "")}</p>`;
+      body = `${line1}
+        <div class="line-brief" title="Sent · Received · Answered · Avg reply — click the line for the full card">
+          <span><b>${u ? u.sent || 0 : 0}</b> sent</span>
+          <span><b>${u ? u.received || 0 : 0}</b> recv</span>
+          <span><b>${okPct}</b> answered</span>
+          <span><b>${avgTxt}</b> avg reply</span>
+        </div>`;
+    }
+    return `<article class="line-card${s.online ? "" : " offline"}${open ? " open" : ""}">
+      ${head}
+      ${body}
     </article>`;
   }
 
@@ -418,6 +447,8 @@
 
   document.addEventListener("click", (e) => {
     const t = e.target;
+    const tg = t && t.closest ? t.closest("[data-toggle]") : null;
+    if (tg) { toggleLineCard(tg.dataset.toggle); return; }
     const btn = t && t.closest ? t.closest(".model-btn") : null;
     if (btn) { openPicker(btn.dataset.system); return; }
     if (t && t.id === "model-picker") { closePicker(); return; }
@@ -429,6 +460,11 @@
     if (e.target && e.target.id === "picker-search") { picker.query = e.target.value; renderPickerList(); }
   });
   document.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target && e.target.dataset && e.target.dataset.toggle) {
+      e.preventDefault();
+      toggleLineCard(e.target.dataset.toggle);
+      return;
+    }
     if ($("model-picker").hidden) return;
     if (e.key === "Escape") { closePicker(); return; }
     if (e.key === "Enter" && document.activeElement === $("picker-search")) {
