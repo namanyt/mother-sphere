@@ -232,6 +232,31 @@
       ctx.restore();
     }
 
+    _clearance(p) {
+      let best = 999;
+      for (const n of this.nodes.values()) {
+        best = Math.min(best, Math.hypot(p.x - n.x, p.y - n.y) - n.r - 20);
+        const dx = Math.max(0, Math.abs(p.x - n.x) - 70);
+        const dy = Math.max(0, Math.max((n.y + n.r + 6) - p.y, p.y - (n.y + n.r + 42)));
+        best = Math.min(best, Math.hypot(dx, dy));
+      }
+      return best;
+    }
+
+    _labelPoint(e) {
+      for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8]) {
+        const p = this._q(e.na, e.ctrl, e.nb, t);
+        if (this._clearance(p) >= 14) return p;
+      }
+      let best = null, bestC = -1e9;
+      for (const t of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+        const p = this._q(e.na, e.ctrl, e.nb, t);
+        const c = this._clearance(p);
+        if (c > bestC) { bestC = c; best = p; }
+      }
+      return best;
+    }
+
     _drawEdges(ctx, t) {
       const hv = this.hover;
       for (const e of this.edges) {
@@ -259,8 +284,8 @@
           ctx.lineWidth = Math.min(2, w);
           ctx.stroke();
           ctx.setLineDash([]);
-          // calls badge at curve midpoint
-          const p = this._q(e.na, e.ctrl, e.nb, 0.5);
+          // calls badge — placed on the curve where it clears node discs and label boxes
+          const p = this._labelPoint(e);
           const txt = `${e.calls} call${e.calls === 1 ? "" : "s"}`;
           ctx.font = "600 10px " + FONT;
           ctx.textAlign = "center";
