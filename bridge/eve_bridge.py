@@ -926,7 +926,8 @@ def install_line(args) -> int:
             service_ok = True
         else:
             print(f"could not add the logon entry ({_short(out, 160)}); the line will not auto-start after a reboot")
-    if not service_ok:
+    # On Windows the Run-key entry only starts the line at the next logon, so always start it now.
+    if not service_ok or kind == "windows-run-key":
         try:
             _spawn_detached(plan["detach"], plan["log_path"])
         except OSError as e:

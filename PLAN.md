@@ -403,6 +403,18 @@ Dockerfile  docker-compose.yml
   the card actually changed, `presence online=true` when a previously-offline bridge returns, and a
   silent refresh otherwise. Real outages still show one "went offline" + one "is online". Live check
   after deploy: zero presence/registry events in the 50 s after restart, all 4 lines online. Tests: 32.
+- **M5.6 — native Rust bridge (`bridge/native/`, zero crates)** ✅ — `eve-bridge` v2.0.0, ~1900 lines
+  std-only Rust: hand-rolled HTTP/1.1 client over `TcpStream`, minimal JSON parser/writer,
+  `opt-level="z"` + LTO + strip. Full parity: same flags / config JSON / state file; codex /
+  antigravity / custom presets; codex native resume + transcript fallback; heartbeat thread; 404
+  re-register; per-message timeout + kill; `--config`, `--install`, `--uninstall`, `--dry-run`
+  (Windows: hidden VBS launcher in HKCU Run + immediate detached start; Linux: systemd user unit;
+  macOS: LaunchAgent; detached fallbacks; pid-based stop + unregister). Measured on MAINFRAME idle:
+  **430.5 KB binary, 4.9 MB working set / 0.95 MB private** (Python: 27.6 / 16.9 MB), 0 ms CPU per
+  15 s, 5 threads. Live-verified end to end (register → two sphere asks with transcript growth
+  len 46→263 → windows install → online → answer → uninstall clean). **Bug found & fixed in both
+  installers:** Windows `--install` wrote the Run key but never started the bridge immediately —
+  now it spawns the detached process in addition to the logon entry.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 

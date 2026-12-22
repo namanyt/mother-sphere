@@ -67,6 +67,24 @@ service + config, unregister the line), `--config <file>` (run/install/uninstall
 process). With `--auto-approve` headless runs have that; if its sandbox blocks it, the page tells
 the agent to report the error and hand the command to the human.
 
+### Native binary (optional, ~6× lighter)
+
+`bridge/native/` is a **zero-dependency Rust** implementation of the same bridge — same flags,
+same config JSON, same state file. Measured idle: **4.9 MB working set (0.95 MB private)** vs
+27.6 MB for the Python version, 430 KB single binary, 0% CPU, same 25 s / 10 s cadence.
+
+```bash
+cd bridge/native && cargo build --release            # std only, no crates fetched, ~9 s
+target/release/eve-bridge --install --system myline-agy --harness antigravity --cwd ~/work \
+    --intro "Eve on <hostname> — Antigravity CLI" --auto-approve
+```
+
+`--install` / `--uninstall` / `--dry-run` / `--config` work identically (systemd user unit on
+Linux, LaunchAgent on macOS, hidden-launcher HKCU Run entry + immediate start on Windows, detached
+fallback). To swap an existing line: stop the Python service (`eve_bridge.py --uninstall --system
+<id>`), then run the native `--install` with the same flags — `~/.config/eve-bridge/<system>.json`
+transcripts are shared. Details: [`native/README.md`](native/README.md).
+
 ---
 
 ## Quick start (foreground)

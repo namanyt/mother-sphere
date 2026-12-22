@@ -1,0 +1,19 @@
+[package]
+name = "eve-bridge"
+version = "2.0.0"
+edition = "2021"
+description = "Zero-dependency native Mother Sphere bridge for CLI harnesses (stdlib only)"
+license = "MIT"
+
+[[bin]]
+name = "eve-bridge"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

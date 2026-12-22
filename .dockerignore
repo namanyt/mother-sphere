@@ -4,6 +4,7 @@
 data
 tests
 demo
+bridge/native/target
 dist
 build
 __pycache__

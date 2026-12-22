@@ -16,6 +16,9 @@ data/
 .env
 config/eves.json
 
+# native rust bridge build output
+bridge/native/target/
+
 # os / editor
 .DS_Store
 Thumbs.db
