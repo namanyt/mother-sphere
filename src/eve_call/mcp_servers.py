@@ -168,14 +168,15 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
     @server.tool(
         description=(
             "List the AI models available on a system's OpenCode (defaults to your own line): provider/id ref, "
-            "name, variants, plus the line's current selection and the instance default."
+            "name, variants, plus the line's current selection and the instance default. Optional `query` "
+            "filters by case-insensitive substrings (name / provider / id / variant), e.g. 'claude opus'."
         )
     )
-    async def list_models(system: str | None = None) -> str:
+    async def list_models(system: str | None = None, query: str | None = None) -> str:
         try:
             _gate(core, system_id)
             target = (system or system_id).strip().lower()
-            res = await core.conv.list_models_for(target)
+            res = await core.conv.list_models_for(target, query)
             return json.dumps(res, ensure_ascii=False)
         except EveCallError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)

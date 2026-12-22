@@ -104,3 +104,26 @@ async def test_models_http_api_and_state(env):
 
         miss = await hc.get("/api/models/ghost")
         assert miss.status_code == 404 and miss.json()["error"] == "unknown_system"
+
+
+async def test_models_query_filter(env):
+    await register(env, "mainframe", "mainframe")
+    await register(env, "omnibook", "omnibook")
+
+    async with mcp_session(env["mcp"]("mainframe")) as s:
+        lm = await call_json(s, "list_models", system="omnibook", query="mock-pro")
+        assert lm["ok"] is True
+        assert [m["ref"] for m in lm["models"]] == ["mock/mock-pro"]
+        assert lm["total"] == 5 and lm["query"] == "mock-pro"
+
+        lm2 = await call_json(s, "list_models", system="omnibook", query="twin")
+        assert {m["ref"] for m in lm2["models"]} == {"provA/twin", "provB/twin"}
+
+        lm3 = await call_json(s, "list_models", system="omnibook", query="zzz-nothing")
+        assert lm3["ok"] is True and lm3["models"] == []
+
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        d = (await hc.get("/api/models/omnibook", params={"q": "mock"})).json()
+        assert {m["ref"] for m in d["models"]} == {"mock/mock", "mock/mock-pro"}
+        d2 = (await hc.get("/api/models/omnibook", params={"q": "provB twin"})).json()
+        assert [m["ref"] for m in d2["models"]] == ["provB/twin"]

@@ -251,9 +251,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/models/{system_id}")
-    async def api_models(system_id: str):
+    async def api_models(system_id: str, q: str | None = None):
         try:
-            return await core.conv.list_models_for(system_id.strip().lower())
+            return await core.conv.list_models_for(system_id.strip().lower(), q)
         except EveCallError as e:
             return JSONResponse(error_payload(e), status_code=404 if e.code == "unknown_system" else 502)
 

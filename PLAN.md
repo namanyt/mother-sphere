@@ -307,7 +307,9 @@ Dockerfile  docker-compose.yml
   `list_models(system)` + `set_model(system, model, variant?)` MCP tools (any Eve can set any line, validated
   against the live `/api/model` catalog; bare unique id ok; `default` resets); `GET/POST /api/models/<system>`
   for the panel; applied to open thread sessions via `POST /api/session/{id}/model` and passed on session
-  creation; dashboard line cards get a MODEL dropdown; `line.model` event + feed line. 22 tests green.
+  creation; dashboard line cards get a MODEL button → searchable picker overlay (search by name/provider/id/variant,
+  Enter picks first, Esc closes); server-side `query`/`q` filter on `list_models` + `/api/models/<system>`;
+  `line.model` event + feed line. 23 tests green.
 - **M4 — deploy** ✅ — Dockerfile/compose (+ static in wheel) → powerbox `~/mother-sphere`, container
   `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME + OmniBook both onboarded via `sphere` MCP
   (`mcp.servers.sphere` + skill; real GO plan meters: workspace Personal, roll 5% / wk 11% / mo 41%).

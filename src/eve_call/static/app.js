@@ -105,6 +105,9 @@
 
   const modelCache = {};
   const modelLoading = {};
+  let pendingPickerSid = null;
+  const picker = { sid: null, query: "", models: [], current: "", def: null };
+
   function ensureModels(sid) {
     if (modelCache[sid] || modelLoading[sid]) return;
     modelLoading[sid] = true;
@@ -112,21 +115,106 @@
       .then((r) => r.json())
       .then((d) => { if (d && d.ok) modelCache[sid] = d; })
       .catch(() => {})
-      .finally(() => { modelLoading[sid] = false; renderSystems(); });
+      .finally(() => {
+        modelLoading[sid] = false;
+        renderSystems();
+        if (pendingPickerSid === sid && modelCache[sid]) { pendingPickerSid = null; openPicker(sid); }
+      });
   }
+
+  function modelLabel(s) {
+    const cache = modelCache[s.id];
+    if (s.model) {
+      const m = cache && cache.models.find((x) => x.ref === s.model);
+      return m ? `${m.name} · ${m.provider}` : s.model;
+    }
+    return "default" + (cache && cache.default ? " · " + cache.default : "");
+  }
+
   function modelRow(s) {
     ensureModels(s.id);
-    const cache = modelCache[s.id];
-    if (!cache) return `<div class="model-row"><span class="model-k">MODEL</span><span class="model-cur">${esc(s.model || "default")}</span></div>`;
-    const cur = s.model || "";
-    const have = cache.models.some((m) => m.ref === cur);
-    const opts = [`<option value=""${cur === "" ? " selected" : ""}>default${cache.default ? " · " + esc(cache.default) : ""}</option>`];
-    if (cur && !have) opts.push(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
-    for (const m of cache.models) {
-      opts.push(`<option value="${esc(m.ref)}"${cur === m.ref ? " selected" : ""}>${esc(m.name)} — ${esc(m.provider)}</option>`);
-    }
-    return `<div class="model-row"><span class="model-k">MODEL</span><select class="model-select" data-system="${esc(s.id)}">${opts.join("")}</select></div>`;
+    return `<div class="model-row"><span class="model-k">MODEL</span><button type="button" class="model-btn" data-system="${esc(s.id)}" title="Search and choose a model">${esc(modelLabel(s))}</button></div>`;
   }
+
+  // ----- searchable model picker
+  function openPicker(sid) {
+    if (!modelCache[sid]) { pendingPickerSid = sid; ensureModels(sid); return; }
+    const cache = modelCache[sid];
+    picker.sid = sid;
+    picker.query = "";
+    picker.models = cache.models || [];
+    picker.current = ((state.systems.find((x) => x.id === sid) || {}).model) || "";
+    picker.def = cache.default || null;
+    $("picker-title").textContent = `MODEL · ${sid}`;
+    $("picker-search").value = "";
+    $("model-picker").hidden = false;
+    renderPickerList();
+    setTimeout(() => { try { $("picker-search").focus(); } catch (e) {} }, 30);
+  }
+  function closePicker() {
+    $("model-picker").hidden = true;
+    picker.sid = null;
+    pendingPickerSid = null;
+  }
+  function renderPickerList() {
+    const q = picker.query.trim().toLowerCase();
+    const rows = [];
+    if (!q || "default".includes(q) || String(picker.def || "").toLowerCase().includes(q)) {
+      rows.push({ ref: "", name: "default", sub: picker.def ? "instance default · " + picker.def : "instance default", current: picker.current === "" });
+    }
+    let matches = picker.models;
+    if (q) {
+      const parts = q.split(/\s+/);
+      matches = picker.models.filter((m) => {
+        const hay = (m.name + " " + m.provider + " " + m.ref + " " + (m.variants || []).join(" ")).toLowerCase();
+        return parts.every((p) => hay.includes(p));
+      });
+    }
+    const cap = 200;
+    for (const m of matches.slice(0, cap)) {
+      rows.push({
+        ref: m.ref, name: m.name,
+        sub: m.provider + " · " + m.ref + ((m.variants || []).length ? " · variants: " + m.variants.join("/") : ""),
+        current: picker.current === m.ref,
+      });
+    }
+    $("picker-list").innerHTML = rows.length
+      ? rows.map((r) => `<button type="button" class="pick-row${r.current ? " current" : ""}" data-ref="${esc(r.ref)}"><span class="pick-name">${r.current ? "● " : ""}${esc(r.name)}</span><span class="pick-sub">${esc(r.sub)}</span></button>`).join("")
+      : `<div class="picker-empty">no models match “${esc(picker.query)}”</div>`;
+    $("picker-hint").textContent = q
+      ? `${matches.length} match${matches.length === 1 ? "" : "es"}${matches.length > cap ? ` — showing first ${cap}` : ""} · Enter picks the first, Esc closes`
+      : `${picker.models.length} models — type to search`;
+  }
+  async function chooseModel(sid, ref) {
+    closePicker();
+    try {
+      const r = await fetch(`/api/models/${encodeURIComponent(sid)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: ref || "default" }),
+      });
+      const d = await r.json();
+      if (d && d.ok) { delete modelCache[sid]; scheduleRefresh(60); }
+    } catch (err) { /* ignore */ }
+  }
+  document.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".model-btn") : null;
+    if (btn) { openPicker(btn.dataset.system); return; }
+    if (e.target && e.target.id === "model-picker") { closePicker(); return; }
+    const row = e.target && e.target.closest ? e.target.closest(".pick-row") : null;
+    if (row && picker.sid) { chooseModel(picker.sid, row.dataset.ref); return; }
+    if (e.target && e.target.id === "picker-close") { closePicker(); }
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target && e.target.id === "picker-search") { picker.query = e.target.value; renderPickerList(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if ($("model-picker").hidden) return;
+    if (e.key === "Escape") { closePicker(); return; }
+    if (e.key === "Enter" && document.activeElement === $("picker-search")) {
+      const first = document.querySelector("#picker-list .pick-row");
+      if (first) { e.preventDefault(); chooseModel(picker.sid, first.dataset.ref); }
+    }
+  });
 
   function renderSystems() {
     const sys = state.systems;
@@ -276,22 +364,6 @@
     if (ev.type === "line.model") { delete modelCache[ev.system]; scheduleRefresh(80); return; }
     if (/^(registry\.|presence$|status$|message\.|notify\.)/.test(ev.type)) scheduleRefresh(350);
   }
-
-  document.addEventListener("change", async (e) => {
-    const sel = e.target;
-    if (!sel || !sel.classList || !sel.classList.contains("model-select")) return;
-    const sid = sel.dataset.system;
-    sel.disabled = true;
-    try {
-      const r = await fetch(`/api/models/${encodeURIComponent(sid)}`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: sel.value || "default" }),
-      });
-      const d = await r.json();
-      if (d && d.ok) { delete modelCache[sid]; scheduleRefresh(80); }
-      else { sel.disabled = false; sel.title = (d && (d.detail || d.error)) || "failed"; }
-    } catch (err) { sel.disabled = false; }
-  });
 
   function connect() {
     const es = new EventSource("/api/events");

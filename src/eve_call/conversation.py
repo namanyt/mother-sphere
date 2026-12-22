@@ -548,8 +548,10 @@ class Conversation:
             ref["variant"] = variant
         return ref
 
-    async def list_models_for(self, system_id: str) -> dict:
-        """The model catalog of one system (fetched live from its OpenCode) + its current/default."""
+    async def list_models_for(self, system_id: str, query: str | None = None) -> dict:
+        """The model catalog of one system (fetched live from its OpenCode) + its current/default.
+
+        `query` filters by case-insensitive substrings over name / provider / ref / variants."""
         system = self.registry.get(system_id)
         if not system:
             raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
@@ -573,11 +575,19 @@ class Conversation:
                 "ref": f"{pid}/{mid}", "id": mid, "provider": pid,
                 "name": m.get("name") or mid, "variants": variants,
             })
+        total = len(out)
+        q = (query or "").strip().lower()
+        if q:
+            parts = q.split()
+            out = [
+                m for m in out
+                if all(p in f"{m['name']} {m['provider']} {m['ref']} {' '.join(m['variants'])}".lower() for p in parts)
+            ]
         default_ref = None
         if isinstance(default, dict) and default.get("providerID") and (default.get("id") or default.get("modelID")):
             default_ref = f"{default['providerID']}/{default.get('id') or default.get('modelID')}"
         return {"ok": True, "system": system_id, "current": system.get("model"),
-                "default": default_ref, "models": out}
+                "default": default_ref, "query": query or None, "total": total, "models": out}
 
     async def _resolve_model(self, client, system_id: str, model: str | None, variant: str | None):
         """Resolve user input ('provider/id', bare unique id, '#variant', 'default') against the catalog."""

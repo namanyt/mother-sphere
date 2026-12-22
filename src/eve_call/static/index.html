@@ -60,6 +60,14 @@
       <div class="stat"><span class="stat-k">ONLINE</span><span class="stat-v" id="st-online">0</span></div>
     </footer>
   </div>
+  <div id="model-picker" class="overlay" hidden>
+    <div class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+      <div class="picker-head"><span id="picker-title">MODEL PICKER</span><button type="button" id="picker-close" class="picker-x" aria-label="Close">✕</button></div>
+      <input id="picker-search" class="picker-search" type="search" placeholder="search models… (name, provider, id, variant)" autocomplete="off" spellcheck="false" />
+      <div id="picker-list" class="picker-list"></div>
+      <div id="picker-hint" class="picker-hint"></div>
+    </div>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>
