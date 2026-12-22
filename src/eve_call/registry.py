@@ -23,11 +23,16 @@ BRIDGE_PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 
 
 class Registry:
-    def __init__(self, store: Store, hub: Hub, *, presence_interval: float = 15.0, http_timeout: float = 10.0):
+    def __init__(self, store: Store, hub: Hub, *, presence_interval: float = 15.0, http_timeout: float = 10.0,
+                 bridge_grace_s: float = 45.0):
         self.store = store
         self.hub = hub
         self.presence_interval = presence_interval
         self.http_timeout = http_timeout
+        # after a switchboard start, bridge lines get this long to re-register before presence may
+        # mark them offline (their long-polls notice the restart and reconnect within seconds)
+        self.bridge_grace_s = bridge_grace_s
+        self._started = time.monotonic()
         self.bridge_hub = BridgeHub()
         self._adapters: dict[str, HarnessAdapter] = {}
         self._adapter_keys: dict[str, tuple] = {}
@@ -168,11 +173,24 @@ class Registry:
         harness = f"bridge:{prof}"
         version_txt = str(version or "") or f"bridge:{prof}"
         if existing:
+            card_changed = (
+                existing.get("label") != label
+                or (existing.get("introduction") or "") != introduction.strip()
+                or (existing.get("tags") or []) != clean_tags
+                or str(existing.get("harness") or "") != harness
+                or str(existing.get("oc_version") or "") != version_txt
+            )
+            was_online = bool(existing.get("online"))
             self.store.update_system(
                 sid, label=label, introduction=introduction.strip(), tags=clean_tags, online=1,
                 latency_ms=None, last_seen_at=now, oc_version=version_txt, updated_at=now, harness=harness,
             )
-            event = "registry.updated"
+            if card_changed:
+                self.hub.publish("registry.updated", system=sid, label=label, online=True, latency_ms=None, harness=harness)
+            elif not was_online:
+                # reconnecting bridge whose card didn't change -> just "is online"
+                self.hub.publish("presence", system=sid, online=True, latency_ms=None)
+            # else: silent refresh (switchboard restart / brief reconnect) — keeps the feed clean
         else:
             self.store.insert_system({
                 "id": sid, "label": label, "introduction": introduction.strip(), "tags": clean_tags,
@@ -180,8 +198,7 @@ class Registry:
                 "latency_ms": None, "last_seen_at": now, "oc_version": version_txt,
                 "registered_at": now, "updated_at": now,
             })
-            event = "registry.registered"
-        self.hub.publish(event, system=sid, label=label, online=True, latency_ms=None, harness=harness)
+            self.hub.publish("registry.registered", system=sid, label=label, online=True, latency_ms=None, harness=harness)
         return self.store.get_system(sid)  # type: ignore[return-value]
 
     def unregister(self, system_id: str) -> None:
@@ -202,8 +219,12 @@ class Registry:
 
     # -- presence ----------------------------------------------------------
     async def check_presence(self) -> None:
+        in_grace = (time.monotonic() - self._started) < self.bridge_grace_s
         for s in self.store.list_systems():
             adapter = self.adapter_for(s)
+            if adapter.kind == "bridge" and in_grace and getattr(adapter, "line", None) is not None \
+                    and adapter.line.last_seen == 0:
+                continue  # bridge hasn't had a chance to reconnect since the switchboard started
             ok = False
             latency = None
             version = None

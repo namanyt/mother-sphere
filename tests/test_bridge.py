@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -164,8 +165,8 @@ async def test_bridge_presence_heartbeat_and_offline_failure(env):
         core = env["core"]
         assert core.registry.get("codexbox")["online"] is True
 
-        # simulate a silent bridge: last_seen ages out → presence loop marks the line offline
-        core.registry.bridge_hub.get("codexbox").last_seen = 0.0
+        # simulate a silent bridge: last_seen ages past the TTL → presence loop marks the line offline
+        core.registry.bridge_hub.get("codexbox").last_seen = time.monotonic() - 120.0
         await core.registry.check_presence()
         assert core.registry.get("codexbox")["online"] is False
 
@@ -176,7 +177,7 @@ async def test_bridge_presence_heartbeat_and_offline_failure(env):
         assert core.registry.get("codexbox")["online"] is True
 
         # while offline, delivery fails cleanly with peer_offline (no hang)
-        core.registry.bridge_hub.get("codexbox").last_seen = 0.0
+        core.registry.bridge_hub.get("codexbox").last_seen = time.monotonic() - 120.0
         async with mcp_session(env["mcp"]("mainframe")) as s:
             r = await call_json(s, "ask_eve", system="codexbox", message="anyone home?", timeout_s=5)
             assert r["ok"] is False and r["error"] == "peer_offline"
@@ -516,3 +517,55 @@ async def test_eve_bridge_program_config_file_mode_end_to_end(env, tmp_path):
                 await proc.wait()
         with contextlib.suppress(Exception):
             await proc.stderr.read()
+
+
+async def test_bridge_restart_grace_and_quiet_reregistration(env):
+    """Switchboard restarts must not spam 'went offline' / 'updated its card' for reconnecting bridges."""
+    reg = env["core"].registry
+    store = env["core"].store
+
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        assert (await hc.post("/api/bridge/codexbox/register", json=bridge_payload())).status_code == 200
+
+        def counts():
+            evs = store.list_events(500)
+            return {
+                "offline": sum(1 for e in evs if e["type"] == "presence" and e.get("system") == "codexbox" and e.get("online") is False),
+                "online": sum(1 for e in evs if e["type"] == "presence" and e.get("system") == "codexbox" and e.get("online") is True),
+                "updated": sum(1 for e in evs if e["type"] == "registry.updated" and e.get("system") == "codexbox"),
+                "registered": sum(1 for e in evs if e["type"] == "registry.registered" and e.get("system") == "codexbox"),
+            }
+
+        base = counts()
+        assert base == {"offline": 0, "online": 0, "updated": 0, "registered": 1}
+
+        # simulate a switchboard restart: in-memory hub is wiped, presence runs immediately
+        reg.bridge_hub.remove("codexbox")
+        reg._started = time.monotonic()
+        await reg.check_presence()
+        assert reg.get("codexbox")["online"] is True          # grace: not falsely marked offline
+        assert counts() == base                                # ...and no event was spammed
+
+        # the bridge reconnects ~seconds later with the same card → silent refresh, no feed noise
+        assert (await hc.post("/api/bridge/codexbox/register", json=bridge_payload())).status_code == 200
+        assert counts() == base
+        assert reg.get("codexbox")["online"] is True
+
+        # once the grace window is over, a genuinely absent bridge does go offline (one event)...
+        reg._started = time.monotonic() - 999
+        reg.bridge_hub.get("codexbox").last_seen = 0.0
+        await reg.check_presence()
+        assert reg.get("codexbox")["online"] is False
+        after_offline = counts()
+        assert after_offline["offline"] == base["offline"] + 1
+
+        # ...and a reconnect with the same card shows up as one "is online", not "updated its card"
+        assert (await hc.post("/api/bridge/codexbox/register", json=bridge_payload())).status_code == 200
+        after_back = counts()
+        assert after_back["online"] == after_offline["online"] + 1
+        assert after_back["updated"] == base["updated"]
+
+        # an actual card change still publishes registry.updated
+        changed = await hc.post("/api/bridge/codexbox/register", json=bridge_payload(introduction="New intro text"))
+        assert changed.status_code == 200
+        assert counts()["updated"] == base["updated"] + 1
