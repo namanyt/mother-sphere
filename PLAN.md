@@ -11,6 +11,11 @@ A service on the powerbox that links the Eves' OpenCode instances as a **meta-ha
 - To every other Eve, each peer is a **subagent**: you hand it a self-contained brief, it works autonomously on its own machine and returns a final report.
 - eve-call routes, tracks and times those delegations (MCP tools for the Eves) and shows everything live on a Jarvis-style dashboard.
 
+**Rule — one Eve per system.** Each machine runs exactly one Eve (one OpenCode service).
+A registry entry is a **system** (`mainframe`, `omnibook`, …), not a separate persona: it is
+Eve on that box. Identities are system ids; the config/registry rejects duplicates for the
+same system or host.
+
 ## 2. Topology
 
 ```
@@ -41,7 +46,7 @@ A service on the powerbox that links the Eves' OpenCode instances as a **meta-ha
 | OpenCode concept | eve-call equivalent |
 |---|---|
 | `subagent` tool + `mode: subagent` agents | `ask_eve(eve, brief)` → a peer Eve runs the task |
-| subagent `description` (model picks an agent from it) | **agent cards** per Eve (id, label, description/capabilities) shown by `list_eves` |
+| subagent `description` (model picks an agent from it) | **system cards** — one per system/Eve (id, label, description/capabilities) shown by `list_eves` |
 | "fresh context in their own child sessions" | delegation = a **fresh session** on the target (`POST /api/session`), no prior context — brief must be self-contained |
 | child runs in background; parent gets a report when child goes idle | prompt → `POST /api/experimental/session/{id}/wait` → read last assistant message = **report** |
 | child can't launch subagents (General) — ours can | recursion allowed with guardrails (depth, cycle/busy checks) |
@@ -93,9 +98,9 @@ Caller identity = endpoint (`/mcp/<id>`).
 | Tool | Args | Behaviour |
 |---|---|---|
 | `list_eves` | — | agent cards: description, online, latency, last seen, status line |
-| `ask_eve` | `eve`, `brief`, `timeout_s=600`, `thread?` | delegate → blocking wait → returns report + task id/duration |
+| `ask_eve` | `system`, `brief`, `timeout_s=600`, `thread?` | delegate to Eve on that system → blocking wait → returns report + task id/duration |
 | `eve_task` | `task_id` | status/result of a delegation (after timeout) |
-| `eve_history` | `eve?`, `limit=10` | recent delegations you made |
+| `eve_history` | `system?`, `limit=10` | recent delegations you made |
 | `set_status` | `text` | set your status line on the dashboard |
 | `broadcast` *(later)* | `brief` | delegate to every other Eve |
 
@@ -179,7 +184,7 @@ Dockerfile  docker-compose.yml
 
 ## 12. Open decisions
 
-1. **Identity** — per-Eve path `/mcp/mainframe`, `/mcp/omnibook` (recommended) vs one URL + header?
+1. **Identity** — per-system path `/mcp/mainframe`, `/mcp/omnibook` (recommended) vs one URL + header?
 2. **`ask_eve` default timeout** — 600 s? (task keeps running; `eve_task` after timeout)
 3. **Default session** — fresh per delegation (subagent-style, recommended) with optional `thread` continuation — OK?
 4. **Auth v0** — open on tailnet or random token in the URL path from day one?
