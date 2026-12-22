@@ -182,16 +182,17 @@
   }
 
   function renderRoutes() {
-    const routes = Object.values((state.stats || {}).by_route || {});
+    const routes = Object.values((state.stats || {}).by_route || {})
+      .sort((a, b) => (b.calls || 0) - (a.calls || 0));
     if (!routes.length) {
       $("routes").innerHTML = `<div class="routes-empty">No routes yet — one appears after the first message between two lines.</div>`;
       return;
     }
-    $("routes").innerHTML = routes.map((r) => `<div class="route-card" title="Route statistics — calls · answered · failed · average reply time">
+    $("routes").innerHTML = routes.map((r) => `<div class="route-card" title="${esc(r.route || "")} — calls · answered · failed · average reply time">
       <span class="route-name">${esc(r.route || "")}</span>
       <span class="rs"><b>${r.calls}</b> calls</span>
       <span class="rs"><b>${r.answered}</b> answered</span>
-      ${r.failed ? `<span class="rs bad"><b>${r.failed}</b> failed</span>` : ""}
+      <span class="rs${r.failed ? " bad" : " zero"}"><b>${r.failed || 0}</b> failed</span>
       <span class="rs"><b>${r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</b> avg reply</span>
     </div>`).join("");
   }
@@ -209,12 +210,7 @@
       const mid = idx > 0 ? key.slice(idx + 1) : key;
       const tok = (m.tokens_in || 0) + (m.tokens_out || 0);
       const tip = `${key} — ${m.calls} replies · ${m.tokens_in || 0} in / ${m.tokens_out || 0} out tokens · ${fmtCost(m.cost_usd)}`;
-      return `<div class="mu-row" title="${esc(tip)}">
-        <span class="mu-name">${esc(mid)}<span class="mu-prov">${esc(prov)}</span></span>
-        <span class="mu-num">${m.calls}×</span>
-        <span class="mu-num">${fmtTokens(tok)}</span>
-        <span class="mu-num">${fmtCost(m.cost_usd)}</span>
-      </div>`;
+      return `<span class="mu-chip" title="${esc(tip)}"><b>${esc(mid)}</b><span class="mu-n">${m.calls}×</span></span>`;
     }).join("");
   }
 
@@ -452,6 +448,7 @@
     const svg = $("graph");
     const W = 800, H = 420, cx = W / 2, cy = H / 2 - 6;
     const n = sys.length;
+    svg.classList.toggle("dense", n >= 5);
     state.nodes = {};
     const pos = {};
     sys.forEach((s, i) => {
