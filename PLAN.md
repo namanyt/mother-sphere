@@ -497,6 +497,14 @@ Dockerfile  docker-compose.yml
   bowed from centre + lifted toward the camera (projected polylines, depth-scaled glow and
   comet packets), circular orbit decor (no ellipse anywhere). Hit-testing, hover tooltips,
   node-click model picker, edge-click route modal all work on the projected geometry.
+- **M5.17 — 3D viewport controls + rescale** ✅ — SphereViz is now a navigable 3D scene: pointer
+  drag orbits (azimuth/elevation), right-drag or shift-drag pans, wheel zooms (0.5–2.8×),
+  double-click resets; drag vs click is disambiguated (node → model picker, link → route modal
+  only on clean clicks); decor rings/crosshair/sweep are sampled in 3D and projected so the whole
+  scene moves with the camera; packets ride the 3D curves. Rescaled for big screens: s capped
+  0.8–1.35 (1920 view: orbs ≤36 px vs 50 before, labels 18 px vs 28), ring margins rebuilt — the
+  1920×1000 deck is no longer cramped. Default camera stays a perfect circle (radius spread 0.00);
+  orbit demo: az 1.875 / el 0.54 swings the ring into 3D perspective.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
