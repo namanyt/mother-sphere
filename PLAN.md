@@ -384,6 +384,16 @@ Dockerfile  docker-compose.yml
   ResizeObserver + devicePixelRatio scaling, rAF loop paused when tab hidden, static render under
   prefers-reduced-motion; enough spacing for ≥8 routes labels; verified live at 1296 (4 lines / 7
   routes, tooltips, packets) and resizes at 1000 / 700 with no overflow.
+- **M5.4 — responsive canvas** ✅ — OmniBook Eve (asked over Mother Sphere) reported 2880×1800 @
+  scale 1.25 → 2250×1338 CSS viewport, dpr 1.25, dashboard open — the visualiser's hard caps
+  (rx≤252, R=24 fixed, fixed fonts) left a tiny cluster in the 1446×809 canvas. SphereViz now
+  scales with its container: unit `s = clamp(min(W/560, H/350), 0.78, 2.1)` drives node radius,
+  fonts, strokes, badges, packets, ripples and hit radii; ring geometry comes from real W/H (ey
+  from height minus label room, rx capped to ey×2.35 with side pad); long labels step the font
+  down before ellipsizing; side columns fluid (`clamp(…, 16.5vw, 420px)`), legend/tooltip type
+  scales with vw. Verified 2250×1338 (s=2.1, canvas 1446×809, R=50, labels full), 1920×1080
+  (s=1.57), 1296×886 (s=1), 1000×900 (s=0.78), 700×1000 (s=0.80): canvas always equals wrapper,
+  no overflow.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
