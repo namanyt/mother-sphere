@@ -39,7 +39,7 @@ async def register(env, sid, mock_name=None, *, password=None, intro=None, tags=
     mock_name = mock_name or sid
     mock = env["mocks"][mock_name]
     args = dict(
-        introduction=intro or f"Test Eve on {sid}",
+        introduction=intro or f"Test agent on {sid}",
         opencode_url=url or mock["url"],
         opencode_password=password if password is not None else mock["state"].password,
         tags=tags if tags is not None else ["test"],

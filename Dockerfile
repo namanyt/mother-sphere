@@ -2,11 +2,11 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    EVE_CALL_HOST=0.0.0.0 \
-    EVE_CALL_PORT=5090 \
-    EVE_CALL_DB=/data/eve-call.db \
-    EVE_CALL_SEED="" \
-    EVE_CALL_SKILL_PATH=/app/skills/sphere/SKILL.md
+    MOTHER_SPHERE_HOST=0.0.0.0 \
+    MOTHER_SPHERE_PORT=5090 \
+    MOTHER_SPHERE_DB=/data/mother-sphere.db \
+    MOTHER_SPHERE_SEED="" \
+    MOTHER_SPHERE_SKILL_PATH=/app/skills/sphere/SKILL.md
 
 WORKDIR /app
 
@@ -21,4 +21,4 @@ RUN mkdir -p /data
 VOLUME ["/data"]
 EXPOSE 5090
 
-CMD ["python", "-m", "eve_call"]
+CMD ["python", "-m", "mother_sphere"]

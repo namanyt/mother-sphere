@@ -18,7 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from .config import Settings, load_seed, load_settings
 from .conversation import Conversation
-from .errors import EveCallError, error_payload
+from .errors import SphereError, error_payload
 from .harnesses import make_outcome
 from .hub import Hub, utcnow
 from .mcp_servers import build_system_server
@@ -160,7 +160,7 @@ def build_state(core: Core, started_at: str) -> dict:
             "cost_usd": m.get("cost_usd"), "model": m.get("model"),
         })
     return {
-        "service": "eve-call", "version": VERSION, "now": utcnow(), "started_at": started_at,
+        "service": "mother-sphere", "version": VERSION, "now": utcnow(), "started_at": started_at,
         "systems": systems, "recent": recent, "events": core.store.list_events(120),
         "stats": core.store.stats(),
     }
@@ -199,13 +199,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await registry.aclose()
             store.close()
 
-    app = FastAPI(title="eve-call", version=VERSION, lifespan=lifespan)
+    app = FastAPI(title="mother-sphere", version=VERSION, lifespan=lifespan)
     app.state.core = core
     app.state.dispatcher = dispatcher
 
     @app.get("/healthz")
     async def healthz():
-        return {"ok": True, "service": "eve-call", "version": VERSION, "systems": store.count_systems()}
+        return {"ok": True, "service": "mother-sphere", "version": VERSION, "systems": store.count_systems()}
 
     @app.get("/api/state")
     async def api_state():
@@ -256,7 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_models(system_id: str, q: str | None = None):
         try:
             return await core.conv.list_models_for(system_id.strip().lower(), q)
-        except EveCallError as e:
+        except SphereError as e:
             return JSONResponse(error_payload(e), status_code=404 if e.code == "unknown_system" else 502)
 
     @app.post("/api/models/{system_id}")
@@ -271,7 +271,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             system_id.strip().lower(), body.get("model"), body.get("variant"),
         )
 
-    # -- bridge protocol (for CLI harnesses wrapped by bridge/eve_bridge.py) ----------------
+    # -- bridge protocol (for CLI harnesses wrapped by bridge/sphere_bridge.py) ----------------
     async def _json_body(request: Request) -> dict:
         try:
             body = await request.json()
@@ -302,7 +302,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "ok": True, "system": rec["id"], "harness": rec["harness"],
                 "poll_timeout_s": 25, "model": rec.get("model"), "now": utcnow(),
             }
-        except EveCallError as e:
+        except SphereError as e:
             status = {"system_exists": 409, "unknown_system": 404}.get(e.code, 400)
             return JSONResponse(error_payload(e), status_code=status)
 
@@ -406,7 +406,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if index.exists():
             return FileResponse(index)
         return JSONResponse({
-            "service": "eve-call", "version": VERSION,
+            "service": "mother-sphere", "version": VERSION,
             "hello": "/hello", "mcp": "/mcp/<system-id>",
         })
 

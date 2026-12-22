@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "eve-call"
+name = "mother-sphere"
 version = "0.1.0"
-description = "eve-call (Mother Sphere) - the harness-agnostic switchboard (MCP) that connects Eves across machines: OpenCode natively, Codex/Antigravity/custom CLIs via eve-bridge"
+description = "mother-sphere (Mother Sphere) - the harness-agnostic switchboard (MCP) that connects agents across machines: OpenCode natively, Codex/Antigravity/custom CLIs via sphere-bridge"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -21,7 +21,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-eve_call = ["static/*"]
+mother_sphere = ["static/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -6,7 +6,7 @@ mapping and the model catalog normalization.
 """
 from __future__ import annotations
 
-from ..errors import EveCallError
+from ..errors import SphereError
 from ..opencode_client import OpenCodeClient
 from .base import HarnessAdapter
 
@@ -138,7 +138,7 @@ class OpenCodeAdapter(HarnessAdapter):
         )
         sid = data.get("id")
         if not sid:
-            raise EveCallError("peer_http", f"{self._label} returned no session id")
+            raise SphereError("peer_http", f"{self._label} returned no session id")
         return str(sid)
 
     async def send(
@@ -165,7 +165,7 @@ class OpenCodeAdapter(HarnessAdapter):
     async def default_model_ref(self) -> str | None:
         try:
             default = await self.client.default_model()
-        except EveCallError:
+        except SphereError:
             return None
         if isinstance(default, dict) and default.get("providerID") and (default.get("id") or default.get("modelID")):
             return f"{default['providerID']}/{default.get('id') or default.get('modelID')}"

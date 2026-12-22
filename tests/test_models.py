@@ -41,7 +41,7 @@ async def test_models_list_and_set_tools(env):
 
     # A new thread session is created WITH the configured model
     async with mcp_session(env["mcp"]("mainframe")) as sm:
-        a = await call_json(sm, "ask_eve", system="omnibook", message="hello model test")
+        a = await call_json(sm, "ask_agent", system="omnibook", message="hello model test")
         assert a["ok"] and a["state"] == "answered"
     om_sessions = list(om.sessions.values())
     assert len(om_sessions) == 1
@@ -63,11 +63,11 @@ async def test_models_list_and_set_tools(env):
 
     # omnibook -> mainframe creates mainframe's first thread session with the configured model
     async with mcp_session(env["mcp"]("omnibook")) as so:
-        a = await call_json(so, "ask_eve", system="mainframe", message="reverse model test")
+        a = await call_json(so, "ask_agent", system="mainframe", message="reverse model test")
         assert a["ok"] and a["state"] == "answered"
-        le = await call_json(so, "list_eves")
-        eves = {e["system"]: e for e in le["eves"]}
-        assert eves["mainframe"]["model"] == "mock/mock-pro"
+        le = await call_json(so, "list_agents")
+        agents = {e["system"]: e for e in le["agents"]}
+        assert agents["mainframe"]["model"] == "mock/mock-pro"
     mf_sessions = list(mf.sessions.values())
     assert len(mf_sessions) == 1
     assert mf_sessions[0]["model"] == {"providerID": "mock", "id": "mock-pro"}

@@ -16,7 +16,7 @@ async def test_health_and_register_directory(env):
 
     # unregistered line: tools gated
     async with mcp_session(env["mcp"]("newbox")) as s:
-        out = await call_json(s, "list_eves")
+        out = await call_json(s, "list_agents")
         assert out["ok"] is False and out["error"] == "not_registered"
 
     # bad credentials → peer_auth, nothing saved
@@ -37,16 +37,16 @@ async def test_health_and_register_directory(env):
 
     # directory from mainframe: sees omnibook only, card intact
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        out = await call_json(s, "list_eves")
+        out = await call_json(s, "list_agents")
         assert out["ok"] is True and out["you"] == "mainframe"
-        eves = {e["system"]: e for e in out["eves"]}
-        assert set(eves) == {"omnibook"}
-        assert eves["omnibook"]["introduction"] == "Arch laptop"
-        assert eves["omnibook"]["tags"] == ["linux", "arch"]
-        assert eves["omnibook"]["online"] is True
+        agents = {e["system"]: e for e in out["agents"]}
+        assert set(agents) == {"omnibook"}
+        assert agents["omnibook"]["introduction"] == "Arch laptop"
+        assert agents["omnibook"]["tags"] == ["linux", "arch"]
+        assert agents["omnibook"]["online"] is True
         tools = await s.list_tools()
         names = {t.name for t in tools.tools}
-        assert {"register_self", "list_eves", "ask_eve", "eve_thread"} <= names
+        assert {"register_self", "list_agents", "ask_agent", "agent_thread"} <= names
 
     # re-register = update intro, registered_at kept
     old = env["core"].registry.get("mainframe")
@@ -62,12 +62,12 @@ async def test_roundtrip_and_thread(env):
     await register(env, "omnibook", "omnibook")
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        res = await call_json(s, "ask_eve", system="omnibook", message="Is the archive mounted on your side?")
+        res = await call_json(s, "ask_agent", system="omnibook", message="Is the archive mounted on your side?")
         assert res["ok"] is True and res["state"] == "answered"
         assert "Is the archive mounted on your side?" in res["reply"]
         assert res["latency_ms"] is not None
 
-        th = await call_json(s, "eve_thread", system="omnibook")
+        th = await call_json(s, "agent_thread", system="omnibook")
         assert th["ok"] is True and len(th["messages"]) == 1
         m = th["messages"][0]
         assert m["from"] == "mainframe" and m["to"] == "omnibook" and m["state"] == "answered"
@@ -80,10 +80,10 @@ async def test_roundtrip_and_thread(env):
     assert rows and rows[0]["state"] == "answered" and rows[0]["latency_ms"] is not None
 
     rec = env["mocks"]["omnibook"]["state"].received[-1]
-    assert rec["description"] == "Eve@mainframe → you"
+    assert rec["description"] == "line@mainframe → you"
     assert rec["delivery"] == "steer"
-    assert rec["metadata"]["eve_call"]["from"] == "mainframe"
-    assert rec["text"].startswith("[Eve@mainframe → you]")
+    assert rec["metadata"]["mother_sphere"]["from"] == "mainframe"
+    assert rec["text"].startswith("[line@mainframe → you]")
     assert len(env["mocks"]["omnibook"]["state"].sessions) == 1
 
 
@@ -102,13 +102,13 @@ async def test_clarifying_question_multiturn(env):
     state.reply_behavior = behave
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        a1 = await call_json(s, "ask_eve", system="omnibook", message="Please check the save files")
+        a1 = await call_json(s, "ask_agent", system="omnibook", message="Please check the save files")
         assert a1["ok"] and a1["state"] == "answered"
         assert a1["reply"] == "Which directory — D: or C:?"
-        a2 = await call_json(s, "ask_eve", system="omnibook", message="D: — the Saves folder")
+        a2 = await call_json(s, "ask_agent", system="omnibook", message="D: — the Saves folder")
         assert a2["ok"] and a2["state"] == "answered"
         assert "checked D: — the Saves folder" in a2["reply"]
-        th = await call_json(s, "eve_thread", system="omnibook")
+        th = await call_json(s, "agent_thread", system="omnibook")
         assert len(th["messages"]) == 2
 
     # same thread session reused; two synthetics in it
@@ -130,14 +130,14 @@ async def test_steer_midturn(env):
     state.reply_behavior = behave
 
     async with mcp_session(env["mcp"]("mainframe")) as s1, mcp_session(env["mcp"]("mainframe")) as s2:
-        t1 = asyncio.create_task(call_json(s1, "ask_eve", system="omnibook", message="first message"))
+        t1 = asyncio.create_task(call_json(s1, "ask_agent", system="omnibook", message="first message"))
         for _ in range(100):
             if state.received:
                 break
             await asyncio.sleep(0.02)
         assert len(state.received) == 1
         r2 = await call_json(
-            s2, "ask_eve", system="omnibook", message="second message (steer detail)",
+            s2, "ask_agent", system="omnibook", message="second message (steer detail)",
             wait=False, delivery="steer",
         )
         assert r2["ok"] is True and r2["state"] == "delivered"
@@ -156,30 +156,30 @@ async def test_faults_and_session_recovery(env):
     state = env["mocks"]["omnibook"]["state"]
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        unk = await call_json(s, "ask_eve", system="powerbox", message="hello?")
+        unk = await call_json(s, "ask_agent", system="powerbox", message="hello?")
         assert unk["ok"] is False and unk["error"] == "unknown_system"
-        me = await call_json(s, "ask_eve", system="mainframe", message="talking to myself")
+        me = await call_json(s, "ask_agent", system="mainframe", message="talking to myself")
         assert me["ok"] is False and me["error"] == "self_message"
-        empty = await call_json(s, "ask_eve", system="omnibook", message="   ")
+        empty = await call_json(s, "ask_agent", system="omnibook", message="   ")
         assert empty["ok"] is False and empty["error"] == "bad_message"
-        badd = await call_json(s, "ask_eve", system="omnibook", message="x", delivery="warp")
+        badd = await call_json(s, "ask_agent", system="omnibook", message="x", delivery="warp")
         assert badd["ok"] is False and badd["error"] == "bad_delivery"
 
-        ok = await call_json(s, "ask_eve", system="omnibook", message="ping 1")
+        ok = await call_json(s, "ask_agent", system="omnibook", message="ping 1")
         assert ok["ok"] and ok["state"] == "answered"
         old_sid = core.store.get_thread("mainframe", "omnibook", "")["session_b"]
         assert old_sid
 
         # session vanishes on the peer → switchboard recreates it and retries delivery
         state.sessions.pop(old_sid)
-        rec = await call_json(s, "ask_eve", system="omnibook", message="ping 2 after reset")
+        rec = await call_json(s, "ask_agent", system="omnibook", message="ping 2 after reset")
         assert rec["ok"] and rec["state"] == "answered"
         new_sid = core.store.get_thread("mainframe", "omnibook", "")["session_b"]
         assert new_sid and new_sid != old_sid
 
         # transient 503 on synthetic → retried (3 attempts) then surfaces peer_http
         state.fail_next.extend([(503, "synthetic")] * 3)
-        bad = await call_json(s, "ask_eve", system="omnibook", message="will fail")
+        bad = await call_json(s, "ask_agent", system="omnibook", message="will fail")
         assert bad["ok"] is False and bad["error"] == "peer_http"
 
 
@@ -190,7 +190,7 @@ async def test_timeout_is_not_cancel(env):
     state.work_delay = 1.3
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        slow = await call_json(s, "ask_eve", system="omnibook", message="slow task", timeout_s=1)
+        slow = await call_json(s, "ask_agent", system="omnibook", message="slow task", timeout_s=1)
         assert slow["ok"] is True and slow["state"] == "awaiting"
         mid = env["core"].store.get_message(slow["message_id"])
         assert mid["state"] == "awaiting"
@@ -207,13 +207,13 @@ async def test_waiting_guard(env):
     state.work_delay = 0.8
 
     async with mcp_session(env["mcp"]("mainframe")) as sm, mcp_session(env["mcp"]("omnibook")) as so:
-        t = asyncio.create_task(call_json(sm, "ask_eve", system="omnibook", message="do a thing"))
+        t = asyncio.create_task(call_json(sm, "ask_agent", system="omnibook", message="do a thing"))
         for _ in range(100):
             if state.received:
                 break
             await asyncio.sleep(0.02)
         await asyncio.sleep(0.2)  # let mainframe's wait register
-        back = await call_json(so, "ask_eve", system="mainframe", message="quick question back")
+        back = await call_json(so, "ask_agent", system="mainframe", message="quick question back")
         assert back["ok"] is False and back["error"] == "caller_waiting"
         res = await t
         assert res["ok"] and res["state"] == "answered"
@@ -227,7 +227,7 @@ async def test_hello_onboarding_and_skill(env):
         assert "text/markdown" in generic.headers["content-type"]
         g = generic.text
         assert "/skill/SKILL.md" in g and "/mcp/<your-system-id>" in g
-        assert "register_self" in g and '"oauth": false' in g and "list_eves" in g
+        assert "register_self" in g and '"oauth": false' in g and "list_agents" in g
         assert "Mother Sphere" in g and '"sphere"' in g and "skills/sphere/SKILL.md" in g
 
         named = await hc.get("/hello/omnibook")
@@ -242,4 +242,4 @@ async def test_hello_onboarding_and_skill(env):
         sk = await hc.get("/skill/SKILL.md")
         assert sk.status_code == 200
         assert sk.text.startswith("---\nname: Mother Sphere")
-        assert "sphere" in sk.text and "register_self" in sk.text and "ask_eve" in sk.text
+        assert "sphere" in sk.text and "register_self" in sk.text and "ask_agent" in sk.text

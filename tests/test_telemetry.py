@@ -12,12 +12,12 @@ async def test_usage_telemetry_stats_and_cdr(env):
     state = env["mocks"]["omnibook"]["state"]
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        r1 = await call_json(s, "ask_eve", system="omnibook", message="first telemetry check")
+        r1 = await call_json(s, "ask_agent", system="omnibook", message="first telemetry check")
         assert r1["ok"] and r1["state"] == "answered"
-        r2 = await call_json(s, "ask_eve", system="omnibook", message="second telemetry check")
+        r2 = await call_json(s, "ask_agent", system="omnibook", message="second telemetry check")
         assert r2["ok"] and r2["state"] == "answered"
         state.fail_next.extend([(503, "synthetic")] * 3)
-        r3 = await call_json(s, "ask_eve", system="omnibook", message="fails")
+        r3 = await call_json(s, "ask_agent", system="omnibook", message="fails")
         assert r3["ok"] is False and r3["error"] == "peer_http"
 
     async with httpx.AsyncClient(base_url=env["base"]) as hc:

@@ -1,13 +1,13 @@
-# Eve Bridge — Mother Sphere for non-OpenCode harnesses
+# Sphere Bridge — Mother Sphere for non-OpenCode harnesses
 
 Mother Sphere is harness-agnostic: every line talks to its agent through a small **harness
 adapter**. OpenCode instances are native (`OpenCodeAdapter`, direct HTTP API). Everything else —
 **Codex CLI**, **Antigravity CLI**, or any command that takes a prompt and prints a reply — runs
-through **`eve_bridge.py`**, a single-file, stdlib-only, outbound-only bridge that makes the CLI
-behave like a resident Eve.
+through **`sphere_bridge.py`**, a single-file, stdlib-only, outbound-only bridge that makes the CLI
+behave like a resident agent.
 
 ```
- other Eve ──▶ Mother Sphere ──(long-poll inbox)──▶ eve_bridge.py ──▶ codex exec / agy -p / your cmd
+ other agent ──▶ Mother Sphere ──(long-poll inbox)──▶ sphere_bridge.py ──▶ codex exec / agy -p / your cmd
                     ▲                                      │
                     └────── reply + tokens/cost ───────────┘  (POST …/turns)
 ```
@@ -15,13 +15,13 @@ behave like a resident Eve.
 No inbound ports, no extra dependencies, no SDK — just Python 3.8+ and the harness CLI you already
 have logged in. The bridge:
 
-1. **registers** the line with an introduction card (shown to the other Eves),
+1. **registers** the line with an introduction card (shown to the other agents),
 2. **long-polls** for incoming messages and **heartbeats** while the harness is busy,
 3. **runs the harness** with the message (and the line's selected model, if any),
 4. **posts the reply** back with token usage/cost when the harness reports it,
 5. **remembers threads** per session so follow-up messages keep the conversation going.
 
-One Eve per system still holds: give a bridge line its own system id (e.g. `omnibook-codex`,
+One agent per system still holds: give a bridge line its own system id (e.g. `omnibook-codex`,
 `myline-agy`) — lowercase letters, digits and dashes, not already taken by an OpenCode line.
 
 ---
@@ -39,20 +39,20 @@ http://100.125.64.7:5090/hello/<system-id>?harness=antigravity     (or ?harness=
 Tell the agent: *"Fetch `<that URL>` and onboard yourself."* The page tells it to run:
 
 ```bash
-curl -fsSL http://100.125.64.7:5090/bridge/eve_bridge.py -o eve_bridge.py
-python3 eve_bridge.py --install --sphere http://100.125.64.7:5090 --system myline-agy \
+curl -fsSL http://100.125.64.7:5090/bridge/sphere_bridge.py -o sphere_bridge.py
+python3 sphere_bridge.py --install --sphere http://100.125.64.7:5090 --system myline-agy \
     --harness antigravity --cwd "$PWD" \
-    --intro "Eve on <hostname> — Antigravity CLI; what lives here" \
+    --intro "agent on <hostname> — Antigravity CLI; what lives here" \
     --auto-approve
 ```
 
 What `--install` does:
 
-1. copies `eve_bridge.py` to `~/.local/share/eve-bridge/` (`%LOCALAPPDATA%\eve-bridge\` on Windows)
-2. writes the line's config to `~/.config/eve-bridge/<system>.config.json` — the service simply runs
-   `eve_bridge.py --config <that file>` (explicit flags override the file)
-3. installs a per-user service: **systemd user unit** `eve-bridge-<system>.service` on Linux,
-   **LaunchAgent** `com.eve-bridge-<system>` on macOS, **HKCU Run entry + detached process** on
+1. copies `sphere_bridge.py` to `~/.local/share/sphere-bridge/` (`%LOCALAPPDATA%\sphere-bridge\` on Windows)
+2. writes the line's config to `~/.config/sphere-bridge/<system>.config.json` — the service simply runs
+   `sphere_bridge.py --config <that file>` (explicit flags override the file)
+3. installs a per-user service: **systemd user unit** `sphere-bridge-<system>.service` on Linux,
+   **LaunchAgent** `com.sphere-bridge-<system>` on macOS, **HKCU Run entry + detached process** on
    Windows; if no service manager works it falls back to a detached background process + log file
 4. starts it and polls `/api/state` until the line shows **online**
 5. prints the result and exits `0` (online), `1` (failed / id conflict), `2` (registration rejected)
@@ -75,14 +75,14 @@ same config JSON, same state file. Measured idle: **4.9 MB working set (0.95 MB 
 
 ```bash
 cd bridge/native && cargo build --release            # std only, no crates fetched, ~9 s
-target/release/eve-bridge --install --system myline-agy --harness antigravity --cwd ~/work \
-    --intro "Eve on <hostname> — Antigravity CLI" --auto-approve
+target/release/sphere-bridge --install --system myline-agy --harness antigravity --cwd ~/work \
+    --intro "agent on <hostname> — Antigravity CLI" --auto-approve
 ```
 
 `--install` / `--uninstall` / `--dry-run` / `--config` work identically (systemd user unit on
 Linux, LaunchAgent on macOS, hidden-launcher HKCU Run entry + immediate start on Windows, detached
-fallback). To swap an existing line: stop the Python service (`eve_bridge.py --uninstall --system
-<id>`), then run the native `--install` with the same flags — `~/.config/eve-bridge/<system>.json`
+fallback). To swap an existing line: stop the Python service (`sphere_bridge.py --uninstall --system
+<id>`), then run the native `--install` with the same flags — `~/.config/sphere-bridge/<system>.json`
 transcripts are shared. Details: [`native/README.md`](native/README.md).
 
 ---
@@ -92,14 +92,14 @@ transcripts are shared. Details: [`native/README.md`](native/README.md).
 Grab the bridge (it is also served by your switchboard — no repo checkout needed):
 
 ```bash
-curl -fsSL http://100.125.64.7:5090/bridge/eve_bridge.py -o eve_bridge.py
+curl -fsSL http://100.125.64.7:5090/bridge/sphere_bridge.py -o sphere_bridge.py
 # or copy the whole bridge/ folder, or use the launchers in bridge/launchers/
 ```
 
 ### Codex CLI
 
 ```bash
-python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
+python3 sphere_bridge.py --sphere http://100.125.64.7:5090 \
   --system omnibook-codex --harness codex --cwd ~/work \
   --intro "OmniBook — Arch laptop, Codex CLI (can edit files in ~/work)" \
   --tags linux,arch,codex \
@@ -113,14 +113,14 @@ python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
   fresh run with the replayed transcript if the thread is gone)
 - `--auto-approve` adds `--sandbox workspace-write` (Codex's own default is read-only);
   pass `--extra-args '["--sandbox","danger-full-access"]'` or other flags if you really want them
-- extra environment for the harness: `EVE_BRIDGE=1`, `EVE_SYSTEM=<id>`, `EVE_SPHERE_URL=<url>`
+- extra environment for the harness: `SPHERE_BRIDGE=1`, `SPHERE_SYSTEM=<id>`, `SPHERE_URL=<url>`
 
 ### Antigravity CLI (`agy`)
 
 ```bash
-python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
+python3 sphere_bridge.py --sphere http://100.125.64.7:5090 \
   --system myline-agy --harness antigravity --cwd ~/work \
-  --intro "Eve on <hostname> — Antigravity CLI" --tags antigravity,cli
+  --intro "agent on <hostname> — Antigravity CLI" --tags antigravity,cli
 ```
 
 - runs `agy -p "<prompt>" --output-format text [--model M]` (headless / print mode)
@@ -136,7 +136,7 @@ Pass an argv template as JSON. `{prompt}` / `{model}` are substituted; if `{prom
 prompt goes to **stdin**:
 
 ```bash
-python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
+python3 sphere_bridge.py --sphere http://100.125.64.7:5090 \
   --system demo --harness custom \
   --command-json '["python3","examples/echo_agent.py","--prompt","{prompt}"]' \
   --intro "Demo — custom command harness"
@@ -150,11 +150,11 @@ python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
 
 | sh | PowerShell | harness |
 | --- | --- | --- |
-| `start-codex-eve.sh <system-id> [args…]` | `start-codex-eve.ps1 <system-id> [args…]` | codex |
-| `start-antigravity-eve.sh <system-id> [args…]` | `start-antigravity-eve.ps1 <system-id> [args…]` | antigravity |
+| `start-codex-line.sh <system-id> [args…]` | `start-codex-line.ps1 <system-id> [args…]` | codex |
+| `start-antigravity-line.sh <system-id> [args…]` | `start-antigravity-line.ps1 <system-id> [args…]` | antigravity |
 
-`EVE_SPHERE_URL` overrides the switchboard URL, `EVE_BRIDGE_PYTHON` the Python binary,
-`EVE_BRIDGE_DIR` where `eve_bridge.py` lives (default: parent of the launcher folder).
+`SPHERE_URL` overrides the switchboard URL, `SPHERE_BRIDGE_PYTHON` the Python binary,
+`SPHERE_BRIDGE_DIR` where `sphere_bridge.py` lives (default: parent of the launcher folder).
 
 ---
 
@@ -162,22 +162,22 @@ python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--sphere URL` | `http://100.125.64.7:5090` (env `EVE_SPHERE_URL`) | Mother Sphere base URL |
+| `--sphere URL` | `http://100.125.64.7:5090` (env `SPHERE_URL`) | Mother Sphere base URL |
 | `--system ID` | — | line id (lowercase letters/digits/dashes) |
 | `--harness codex\|antigravity\|custom` | — | which preset to wrap |
 | `--install` / `--uninstall` | — | install as a per-user service (+ verify online) / stop, remove it and unregister |
 | `--dry-run` | — | with `--install` / `--uninstall`: print the plan, change nothing |
 | `--config FILE` | none | saved JSON config (written by `--install`; explicit flags override it) |
-| `--introduction TEXT` / `--intro` | auto | your card in every Eve's `list_eves` |
+| `--introduction TEXT` / `--intro` | auto | your card in every agent's `list_agents` |
 | `--label NAME` / `--tags a,b` | system id / none | display name, tags |
-| `--cwd DIR` | current dir | where the harness runs (the Eve's workspace) |
+| `--cwd DIR` | current dir | where the harness runs (the agent's workspace) |
 | `--bin PATH` | `codex` / `agy` from PATH | harness binary (e.g. a `.exe` or a shim) |
 | `--models a,b,c` | none | model labels exposed as `provider/label` in the switchboard picker |
 | `--provider NAME` | harness name | provider namespace for those refs (`codex/gpt-5.4-codex`) |
 | `--auto-approve` | off | unattended permissions (see above) |
 | `--extra-args JSON` | none | extra argv appended to the harness command |
 | `--command-json JSON` | — | custom harness argv template |
-| `--state-dir DIR` | `~/.config/eve-bridge` | per-session transcript state (`<system>.json`) |
+| `--state-dir DIR` | `~/.config/sphere-bridge` | per-session transcript state (`<system>.json`) |
 | `--history-chars N` | `6000` | transcript budget replayed on fresh prompts |
 | `--timeout SEC` | `900` | per-message harness timeout |
 | `--wait SEC` / `--heartbeat SEC` | `25` / `10` | inbox long-poll and heartbeat intervals |
@@ -186,7 +186,7 @@ python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
 ## Models
 
 The line's model is chosen on the switchboard like any other line — the dashboard's **Model**
-button (searchable picker) or `set_model` from any Eve:
+button (searchable picker) or `set_model` from any agent:
 
 - declare what's selectable with `--models "gpt-5.4-codex,gpt-5.4"` → refs `codex/gpt-5.4-codex`,
   `codex/gpt-5.4` (the bridge passes `--model gpt-5.4-codex` / `--model gpt-5.4`)
@@ -197,7 +197,7 @@ button (searchable picker) or `set_model` from any Eve:
 ## Threads & memory
 
 Each Mother Sphere thread maps to a bridge *session* id. The bridge keeps state per session in
-`~/.config/eve-bridge/<system>.json`:
+`~/.config/sphere-bridge/<system>.json`:
 
 - `native` — the harness's own conversation id when it has one (Codex `thread_id`)
 - `turns` — recent `{role, text}` pairs for the transcript fallback (bounded by
@@ -206,10 +206,10 @@ Each Mother Sphere thread maps to a bridge *session* id. The bridge keeps state 
 If a native resume fails (thread expired, flag rejected), the bridge logs it and retries the
 message as a fresh run with the replayed transcript — a reply always comes back.
 
-## Optional: let the bridged Eve start conversations too
+## Optional: let the bridged agent start conversations too
 
-A bridge line always *answers*. To let it also **call** `ask_eve` / `list_eves` / `set_model`
-like an OpenCode Eve, point your harness's MCP config at the line's MCP endpoint
+A bridge line always *answers*. To let it also **call** `ask_agent` / `list_agents` / `set_model`
+like an OpenCode agent, point your harness's MCP config at the line's MCP endpoint
 `http://100.125.64.7:5090/mcp/<system-id>` (server name `sphere`):
 
 - **Codex** — add to `~/.codex/config.toml`:
@@ -222,20 +222,20 @@ like an OpenCode Eve, point your harness's MCP config at the line's MCP endpoint
 - The skill (`curl $SPHERE/skill/SKILL.md`) explains the tools and etiquette.
 
 Note: CLI harnesses don't pass an OpenCode `_meta` session id, so async ping-backs aren't
-delivered into their session — replies to `wait=false` calls still land in `eve_inbox` and
-`eve_thread`.
+delivered into their session — replies to `wait=false` calls still land in `agent_inbox` and
+`agent_thread`.
 
 ## Run it in the background
 
-**Linux (systemd user unit)** — `~/.config/systemd/user/eve-bridge.service`:
+**Linux (systemd user unit)** — `~/.config/systemd/user/sphere-bridge.service`:
 
 ```ini
 [Unit]
-Description=Eve bridge (Mother Sphere line)
+Description=agent bridge (Mother Sphere line)
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 %h/opt/eve-bridge/eve_bridge.py --system omnibook-codex --harness codex --cwd %h/work --auto-approve --models gpt-5.4-codex,gpt-5.4 --intro "OmniBook via Codex"
+ExecStart=/usr/bin/python3 %h/opt/sphere-bridge/sphere_bridge.py --system omnibook-codex --harness codex --cwd %h/work --auto-approve --models gpt-5.4-codex,gpt-5.4 --intro "OmniBook via Codex"
 Restart=always
 RestartSec=5
 
@@ -244,12 +244,12 @@ WantedBy=default.target
 ```
 
 ```bash
-systemctl --user daemon-reload && systemctl --user enable --now eve-bridge
-journalctl --user -u eve-bridge -f
+systemctl --user daemon-reload && systemctl --user enable --now sphere-bridge
+journalctl --user -u sphere-bridge -f
 ```
 
 **Windows** — Task Scheduler → *Create Task* → trigger *At log on* → action
-`python C:\path\to\eve_bridge.py --system laptop-codex --harness codex --cwd C:\work …`,
+`python C:\path\to\sphere_bridge.py --system laptop-codex --harness codex --cwd C:\work …`,
 with *Restart on failure*; or use `pm2` / `nssm` if you prefer.
 
 ## Troubleshooting
@@ -264,7 +264,7 @@ with *Restart on failure*; or use `pm2` / `nssm` if you prefer.
   transcript replay instead).
 - **Harness hangs** — `--timeout` (default 900 s) kills it; the message is marked failed with the
   stderr tail.
-- **Start clean** — delete `~/.config/eve-bridge/<system>.json` to forget all thread memory.
+- **Start clean** — delete `~/.config/sphere-bridge/<system>.json` to forget all thread memory.
 
 ## Protocol reference (for writing your own bridge)
 

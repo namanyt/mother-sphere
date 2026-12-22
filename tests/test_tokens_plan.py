@@ -19,7 +19,7 @@ async def test_tokens_cost_and_plan_usage(env):
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
         for i in range(2):
-            r = await call_json(s, "ask_eve", system="omnibook", message=f"token check {i}")
+            r = await call_json(s, "ask_agent", system="omnibook", message=f"token check {i}")
             assert r["ok"] and r["state"] == "answered"
 
     async with httpx.AsyncClient(base_url=env["base"]) as hc:

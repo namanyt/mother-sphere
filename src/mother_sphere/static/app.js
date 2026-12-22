@@ -369,8 +369,8 @@
 
   function harnessInfo(s) {
     const raw = String((s && s.harness) || "opencode");
-    if (raw.startsWith("bridge:")) return { label: raw.slice(7), title: `CLI harness via eve-bridge (${raw.slice(7)})`, bridge: true };
-    if (raw === "bridge") return { label: "bridge", title: "CLI harness via eve-bridge", bridge: true };
+    if (raw.startsWith("bridge:")) return { label: raw.slice(7), title: `CLI harness via sphere-bridge (${raw.slice(7)})`, bridge: true };
+    if (raw === "bridge") return { label: "bridge", title: "CLI harness via sphere-bridge", bridge: true };
     return { label: raw, title: "Runs on OpenCode" };
   }
 

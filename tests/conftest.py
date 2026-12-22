@@ -1,4 +1,4 @@
-"""Pytest fixtures: live uvicorn servers (mock OpenCode peers + the eve-call app) in-loop."""
+"""Pytest fixtures: live uvicorn servers (mock OpenCode peers + the mother-sphere app) in-loop."""
 from __future__ import annotations
 
 import asyncio
@@ -6,8 +6,8 @@ import asyncio
 import pytest_asyncio
 import uvicorn
 
-from eve_call.app import create_app
-from eve_call.config import Settings
+from mother_sphere.app import create_app
+from mother_sphere.config import Settings
 from tests.mock_opencode import MockState, create_mock_app
 
 
@@ -47,7 +47,7 @@ async def env(tmp_path):
         mocks[name] = {"state": st, "server": srv, "task": task, "url": f"http://127.0.0.1:{port}"}
 
     settings = Settings(
-        host="0.0.0.0", port=5090, db_path=str(tmp_path / "eve-call.db"),
+        host="0.0.0.0", port=5090, db_path=str(tmp_path / "mother-sphere.db"),
         seed_path=None, presence_interval=3600.0,
     )
     app = create_app(settings)

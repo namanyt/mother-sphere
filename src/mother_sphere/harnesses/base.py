@@ -5,7 +5,7 @@ this interface. Each harness ships an adapter that translates the normalized cal
 protocol:
 
 - ``OpenCodeAdapter`` (``opencode.py``) — the native HTTP API of an OpenCode instance.
-- ``BridgeAdapter`` (``bridge.py``) — a tiny ``eve_bridge.py`` process on the peer machine that
+- ``BridgeAdapter`` (``bridge.py``) — a tiny ``sphere_bridge.py`` process on the peer machine that
   wraps CLI harnesses (Codex, Antigravity, or any command that takes a prompt and prints a reply).
 
 Normalized outcomes
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from ..errors import EveCallError
+from ..errors import SphereError
 
 
 class HarnessAdapter(ABC):
@@ -33,7 +33,7 @@ class HarnessAdapter(ABC):
 
     def __init__(self, system_id: str):
         self.system_id = system_id
-        self._label = f"Eve@{system_id}" if system_id else "peer"
+        self._label = f"line@{system_id}" if system_id else "peer"
 
     async def aclose(self) -> None:
         return None
@@ -41,7 +41,7 @@ class HarnessAdapter(ABC):
     # -- presence / plan usage ------------------------------------------------
     @abstractmethod
     async def health(self, timeout: float | None = None) -> dict:
-        """Probe the line. Returns {"version": str, ...} or raises EveCallError."""
+        """Probe the line. Returns {"version": str, ...} or raises SphereError."""
 
     async def usage_limits(self) -> dict | None:
         """The harness's plan meters (OpenCode Go rolling/weekly/monthly), or None."""
@@ -112,16 +112,16 @@ def resolve_in_catalog(catalog: list[dict], model: str, variant: str | None, sys
         if ok:
             cands.append(m)
     if not cands:
-        raise EveCallError("unknown_model", f"'{name}' is not in {system_id}'s model catalog — call list_models first")
+        raise SphereError("unknown_model", f"'{name}' is not in {system_id}'s model catalog — call list_models first")
     if len(cands) > 1:
         refs = ", ".join(sorted({c.get("ref") or f"{c.get('provider')}/{c.get('id')}" for c in cands}))
-        raise EveCallError("ambiguous_model", f"'{name}' matches several models ({refs}) — use provider/id")
+        raise SphereError("ambiguous_model", f"'{name}' matches several models ({refs}) — use provider/id")
     m = cands[0]
     mid = m.get("id")
     prov = m.get("provider")
     v_ids = list(m.get("variants") or [])
     if variant and variant not in v_ids:
-        raise EveCallError(
+        raise SphereError(
             "bad_variant",
             f"'{variant}' is not a variant of {prov}/{mid} (variants: {', '.join(v_ids) or 'none'})",
         )

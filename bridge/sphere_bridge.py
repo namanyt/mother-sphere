@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""eve_bridge.py - the ultra-light Mother Sphere bridge for non-OpenCode harnesses.
+"""sphere_bridge.py - the ultra-light Mother Sphere bridge for non-OpenCode harnesses.
 
-Runs on the machine that hosts the Eve (Codex CLI, Antigravity CLI, or any command that takes a
+Runs on the machine that hosts the agent (Codex CLI, Antigravity CLI, or any command that takes a
 prompt and prints a reply). It dials OUT to the Mother Sphere switchboard - no inbound ports:
 
   1. registers itself as the line for <system-id>   POST /api/bridge/<system>/register
@@ -34,7 +34,7 @@ from pathlib import Path
 
 BRIDGE_VERSION = "1.1.0"
 DEFAULT_SPHERE = "http://100.125.64.7:5090"
-USER_AGENT = "eve-bridge/" + BRIDGE_VERSION
+USER_AGENT = "sphere-bridge/" + BRIDGE_VERSION
 
 PROFILES = {
     "codex": {"bin": "codex", "version_cmd": ["--version"], "parser": "codex-jsonl", "native_resume": True},
@@ -53,18 +53,18 @@ harness presets
                placeholders: {prompt} {model}; if {prompt} is absent the prompt goes to stdin
 
 self-install (one command: saves config, installs a per-user service, starts it, verifies online)
-  python3 eve_bridge.py --install --system myline-agy --harness antigravity --cwd ~/work \\
-      --intro "Eve on <hostname> - Antigravity CLI" --auto-approve
+  python3 sphere_bridge.py --install --system myline-agy --harness antigravity --cwd ~/work \\
+      --intro "agent on <hostname> - Antigravity CLI" --auto-approve
   ... --dry-run                          preview without changing anything
   ... --uninstall --system myline-agy    stop, remove the service, unregister from the switchboard
-  The installed service simply runs: eve_bridge.py --config ~/.config/eve-bridge/<system>.config.json
+  The installed service simply runs: sphere_bridge.py --config ~/.config/sphere-bridge/<system>.config.json
 
 foreground examples
-  python3 eve_bridge.py --system omnibook --harness codex --cwd ~/work \\
+  python3 sphere_bridge.py --system omnibook --harness codex --cwd ~/work \\
       --introduction "OmniBook - Arch laptop (Codex)" --models "gpt-5.4-codex,gpt-5.4"
-  python3 eve_bridge.py --system myline-agy --harness antigravity --cwd ~/work \\
-      --introduction "Eve on <hostname> - Antigravity CLI"
-  python3 eve_bridge.py --system demo --harness custom \\
+  python3 sphere_bridge.py --system myline-agy --harness antigravity --cwd ~/work \\
+      --introduction "agent on <hostname> - Antigravity CLI"
+  python3 sphere_bridge.py --system demo --harness custom \\
       --command-json '["python3","examples/echo_agent.py","--prompt","{prompt}"]'
 """
 
@@ -212,7 +212,7 @@ class Bridge:
         self.cwd = os.path.abspath(os.path.expanduser(args.cwd))
         self.provider = (args.provider or self.harness).strip().lower() or self.harness
         self.introduction = (args.introduction or "").strip() or (
-            f"Eve on {self.system} - a {self.harness} CLI bridge line on this machine."
+            f"agent on {self.system} - a {self.harness} CLI bridge line on this machine."
         )
         self.tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()][:16]
         self.models_payload = self._models_payload(args.models or "")
@@ -262,7 +262,7 @@ class Bridge:
         return out
 
     def log(self, msg: str) -> None:
-        line = time.strftime("[%H:%M:%S] ") + f"[eve-bridge:{self.system}] " + _ascii(msg)
+        line = time.strftime("[%H:%M:%S] ") + f"[sphere-bridge:{self.system}] " + _ascii(msg)
         print(line, file=sys.stderr, flush=True)
 
     def vlog(self, msg: str) -> None:
@@ -439,9 +439,9 @@ class Bridge:
         if native and os.name == "nt" and len(subprocess.list2cmdline(argv)) > 30000:
             raise HarnessError("prompt too long for a Windows command line with resume")
         env = dict(os.environ)
-        env["EVE_BRIDGE"] = "1"
-        env["EVE_SYSTEM"] = self.system
-        env["EVE_SPHERE_URL"] = self.sphere
+        env["SPHERE_BRIDGE"] = "1"
+        env["SPHERE_SYSTEM"] = self.system
+        env["SPHERE_URL"] = self.sphere
         self.vlog("run: " + _short(" ".join(argv[:8]) + (" ..." if len(argv) > 8 else ""), 160))
         try:
             proc = subprocess.run(
@@ -493,7 +493,7 @@ class Bridge:
             used += len(chunk) + 2
         picked.reverse()
         return (
-            "Earlier turns in this eve-call thread (peer = the other Eve, you = replies from this machine):\n\n"
+            "Earlier turns in this mother-sphere thread (peer = the other agent, you = replies from this machine):\n\n"
             + "\n\n".join(picked)
             + "\n\n---\n\n"
             + text
@@ -546,7 +546,7 @@ class Bridge:
         meta = item.get("metadata") or {}
         sender = ""
         if isinstance(meta, dict):
-            sender = str((meta.get("eve_call") or {}).get("from") or "")
+            sender = str((meta.get("mother_sphere") or {}).get("from") or "")
         self.log(f"<- {sender or '?'}: {_short(text, 90)}")
         t0 = time.time()
         try:
@@ -587,7 +587,7 @@ class Bridge:
     # -- main loop ------------------------------------------------------------------------
     def run(self) -> int:
         self.log(
-            f"eve-bridge {BRIDGE_VERSION} -> {self.sphere} | system={self.system} harness={self.harness} "
+            f"sphere-bridge {BRIDGE_VERSION} -> {self.sphere} | system={self.system} harness={self.harness} "
             f"cwd={self.cwd}" + (f" | {self.harness_version}" if self.harness_version else "")
         )
         self.log(f"dashboard: {self.sphere}/  (line '{self.system}')")
@@ -650,12 +650,12 @@ class Bridge:
 def default_install_dir() -> Path:
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "eve-bridge"
-    return Path.home() / ".local" / "share" / "eve-bridge"
+        return Path(base) / "sphere-bridge"
+    return Path.home() / ".local" / "share" / "sphere-bridge"
 
 
 def service_name(system: str) -> str:
-    return "eve-bridge-" + system
+    return "sphere-bridge-" + system
 
 
 def detect_platform() -> str:
@@ -726,7 +726,7 @@ def service_plan(*, system: str, cmd: list, config_path: str, state_dir: str, pl
         exec_line = " ".join(_systemd_quote(a) for a in cmd)
         content = (
             "[Unit]\n"
-            f"Description=Eve bridge line {system} (Mother Sphere)\n"
+            f"Description=agent bridge line {system} (Mother Sphere)\n"
             "After=network-online.target\n\n"
             "[Service]\n"
             "Type=simple\n"
@@ -789,9 +789,9 @@ def _looks_like_bridge(pid: int) -> bool:
         if os.name != "nt":
             proc_cmd = Path(f"/proc/{pid}/cmdline")
             if proc_cmd.exists():
-                return b"eve_bridge" in proc_cmd.read_bytes()
+                return b"sphere_bridge" in proc_cmd.read_bytes()
             rc, out = _run_cmd(["ps", "-p", str(pid), "-o", "command="], timeout=5)
-            return rc == 0 and "eve_bridge" in out
+            return rc == 0 and "sphere_bridge" in out
         rc, out = _run_cmd(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], timeout=8)
         return rc == 0 and "python" in out.lower()
     except Exception:
@@ -852,7 +852,7 @@ def _install_paths(args):
 def install_line(args) -> int:
     system, state_dir, config_path = _install_paths(args)
     install_dir = default_install_dir()
-    target_script = install_dir / "eve_bridge.py"
+    target_script = install_dir / "sphere_bridge.py"
     source_script = Path(os.path.abspath(__file__))
     cwd = os.path.abspath(os.path.expanduser(args.cwd))
     if not os.path.isdir(cwd):
@@ -981,7 +981,7 @@ def install_line(args) -> int:
 
 def uninstall_line(args) -> int:
     system, state_dir, config_path = _install_paths(args)
-    target_script = default_install_dir() / "eve_bridge.py"
+    target_script = default_install_dir() / "sphere_bridge.py"
     cmd = [_service_python(), str(target_script), "--config", str(config_path)]
     plan = service_plan(
         system=system, cmd=cmd, config_path=str(config_path), state_dir=str(state_dir),
@@ -1013,15 +1013,15 @@ def uninstall_line(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="eve_bridge.py",
+        prog="sphere_bridge.py",
         description="Connect a CLI harness (Codex, Antigravity, or any prompt->reply command) to "
-                    "Mother Sphere as an Eve line.",
+                    "Mother Sphere as an agent line.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--sphere", default=os.environ.get("EVE_SPHERE_URL", DEFAULT_SPHERE),
-                   help=f"Mother Sphere base URL (default {DEFAULT_SPHERE}, env EVE_SPHERE_URL)")
-    p.add_argument("--system", default=None, help="line id on the switchboard (one Eve per system)")
+    p.add_argument("--sphere", default=os.environ.get("SPHERE_URL", DEFAULT_SPHERE),
+                   help=f"Mother Sphere base URL (default {DEFAULT_SPHERE}, env SPHERE_URL)")
+    p.add_argument("--system", default=None, help="line id on the switchboard (one agent per system)")
     p.add_argument("--harness", default=None, choices=sorted(PROFILES), help="which CLI harness to wrap")
     p.add_argument("--config", default=None,
                    help="JSON config file (written by --install; explicit flags override it)")
@@ -1032,7 +1032,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true",
                    help="with --install / --uninstall: print what would be done, change nothing")
     p.add_argument("--introduction", "--intro", dest="introduction", default=None,
-                   help="your introduction card shown to the other Eves")
+                   help="your introduction card shown to the other agents")
     p.add_argument("--label", default=None, help="display name (default: the system id)")
     p.add_argument("--tags", default="", help="comma-separated tags, e.g. linux,codex,dev")
     p.add_argument("--provider", default=None,
@@ -1046,7 +1046,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--auto-approve", action="store_true",
                    help="let the harness act without prompts (codex: --sandbox workspace-write; agy: --dangerously-skip-permissions)")
     p.add_argument("--extra-args", default=None, help="extra argv for the harness (JSON list of strings)")
-    p.add_argument("--state-dir", default=str(Path.home() / ".config" / "eve-bridge"),
+    p.add_argument("--state-dir", default=str(Path.home() / ".config" / "sphere-bridge"),
                    help="where per-session transcript state is kept")
     p.add_argument("--history-chars", type=int, default=6000,
                    help="transcript budget replayed with fresh prompts (default 6000)")
@@ -1054,7 +1054,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wait", type=float, default=25.0, help="inbox long-poll wait in seconds")
     p.add_argument("--heartbeat", type=float, default=10.0, help="heartbeat interval in seconds")
     p.add_argument("--verbose", action="store_true", help="log each harness invocation")
-    p.add_argument("--version", action="version", version="eve-bridge " + BRIDGE_VERSION)
+    p.add_argument("--version", action="version", version="sphere-bridge " + BRIDGE_VERSION)
     return p
 
 

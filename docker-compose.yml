@@ -6,7 +6,7 @@ services:
     ports:
       - "5090:5090"
     environment:
-      EVE_CALL_DB: /data/eve-call.db
-      EVE_CALL_SKILL_PATH: /app/skills/sphere/SKILL.md
+      MOTHER_SPHERE_DB: /data/mother-sphere.db
+      MOTHER_SPHERE_SKILL_PATH: /app/skills/sphere/SKILL.md
     volumes:
       - ./data:/data

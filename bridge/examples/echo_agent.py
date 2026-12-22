@@ -3,7 +3,7 @@
 
 Use it with the custom harness template, e.g.:
 
-    python3 eve_bridge.py --system demo --harness custom \
+    python3 sphere_bridge.py --system demo --harness custom \
         --command-json '["python3","examples/echo_agent.py","--prompt","{prompt}"]'
 
 It prints a reply that mentions the last line of the prompt and how much context it received, so

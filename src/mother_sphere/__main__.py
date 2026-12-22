@@ -1,4 +1,4 @@
-"""Run the switchboard: python -m eve_call"""
+"""Run the switchboard: python -m mother_sphere"""
 from __future__ import annotations
 
 import uvicorn

@@ -5,7 +5,7 @@ import asyncio
 
 import httpx
 
-from .errors import EveCallError
+from .errors import SphereError
 
 
 class OpenCodeClient:
@@ -24,34 +24,34 @@ class OpenCodeClient:
         await self._client.aclose()
 
     def _sys(self) -> str:
-        return f"Eve@{self.system_id}" if self.system_id else "peer"
+        return f"line@{self.system_id}" if self.system_id else "peer"
 
     async def _request(
         self, method: str, path: str, *, retries: int = 2, timeout: float | None = None,
         ok_codes: tuple[int, ...] = (200, 201, 204), **kw,
     ) -> httpx.Response:
-        last_exc: EveCallError | None = None
+        last_exc: SphereError | None = None
         for attempt in range(retries + 1):
             try:
                 resp = await self._client.request(method, path, timeout=timeout or self._timeout, **kw)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-                last_exc = EveCallError("peer_offline", f"{self._sys()} unreachable at {self.base_url} ({e.__class__.__name__})")
+                last_exc = SphereError("peer_offline", f"{self._sys()} unreachable at {self.base_url} ({e.__class__.__name__})")
             except httpx.TimeoutException as e:
-                last_exc = EveCallError("timeout", f"{self._sys()} timed out ({e.__class__.__name__})")
+                last_exc = SphereError("timeout", f"{self._sys()} timed out ({e.__class__.__name__})")
             except httpx.TransportError as e:
-                last_exc = EveCallError("peer_offline", f"{self._sys()} transport error ({e.__class__.__name__})")
+                last_exc = SphereError("peer_offline", f"{self._sys()} transport error ({e.__class__.__name__})")
             else:
                 if resp.status_code in ok_codes:
                     return resp
                 if resp.status_code in (401, 403):
-                    raise EveCallError("peer_auth", f"{self._sys()} rejected the credentials (HTTP {resp.status_code})")
+                    raise SphereError("peer_auth", f"{self._sys()} rejected the credentials (HTTP {resp.status_code})")
                 if resp.status_code == 404:
                     if path.startswith("/api/session/"):
-                        raise EveCallError("session_missing", f"{self._sys()} returned 404 for {path}")
-                    raise EveCallError("peer_http", f"{self._sys()} returned 404 for {path}")
+                        raise SphereError("session_missing", f"{self._sys()} returned 404 for {path}")
+                    raise SphereError("peer_http", f"{self._sys()} returned 404 for {path}")
                 if resp.status_code in (400, 409, 422):
-                    raise EveCallError("peer_request", f"{self._sys()} rejected the request (HTTP {resp.status_code}): {resp.text[:200]}")
-                last_exc = EveCallError("peer_http", f"{self._sys()} HTTP {resp.status_code}: {resp.text[:200]}")
+                    raise SphereError("peer_request", f"{self._sys()} rejected the request (HTTP {resp.status_code}): {resp.text[:200]}")
+                last_exc = SphereError("peer_http", f"{self._sys()} HTTP {resp.status_code}: {resp.text[:200]}")
                 if resp.status_code < 500:
                     raise last_exc
             if attempt < retries:
@@ -113,7 +113,7 @@ class OpenCodeClient:
                 retries=0, timeout=timeout, ok_codes=(200, 204),
             )
             return True
-        except EveCallError as e:
+        except SphereError as e:
             if e.code == "timeout":
                 return False
             raise
@@ -122,7 +122,7 @@ class OpenCodeClient:
         """GET /api/experimental/usage/limits → Go plan meters + console budgets (None when unavailable)."""
         try:
             r = await self._request("GET", "/api/experimental/usage/limits", retries=0, timeout=5.0)
-        except EveCallError as e:
+        except SphereError as e:
             if e.code in ("peer_http", "session_missing"):
                 return None
             raise

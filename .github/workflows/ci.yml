@@ -27,4 +27,4 @@ jobs:
       - name: Build
         run: cargo build --release --locked --manifest-path bridge/native/Cargo.toml
       - name: Smoke test
-        run: ./bridge/native/target/release/eve-bridge --version
+        run: ./bridge/native/target/release/sphere-bridge --version

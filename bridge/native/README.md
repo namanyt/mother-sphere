@@ -1,14 +1,14 @@
-# eve-bridge (native) — zero-dependency Rust bridge
+# sphere-bridge (native) — zero-dependency Rust bridge
 
-A single-file, **std-only** Rust implementation of the Mother Sphere bridge (`eve-bridge` v2.0.0).
-Same protocol, same CLI flags, same config schema (`~/.config/eve-bridge/<system>.config.json`),
+A single-file, **std-only** Rust implementation of the Mother Sphere bridge (`sphere-bridge` v2.0.0).
+Same protocol, same CLI flags, same config schema (`~/.config/sphere-bridge/<system>.config.json`),
 same session-state file — you can point it at an existing line's config and the transcript memory,
 model catalog and everything else keep working. Nothing is fetched from crates.io; the HTTP/1.1
 client and JSON parser are hand-rolled on `std::net::TcpStream`.
 
 ## Footprint (measured on MAINFRAME, idle, 4 lines online)
 
-| | Python `eve_bridge.py` | native `eve-bridge` |
+| | Python `sphere_bridge.py` | native `sphere-bridge` |
 |---|---|---|
 | binary | ~47 KB script + Python runtime | **238 KB** single exe (stable build: 430 KB) |
 | working set | 27.6 MB | **4.65 MB** |
@@ -27,7 +27,7 @@ its 25 s long-poll and that's the *only* wakeup. (The Python bridge implements t
 ```bash
 cd bridge/native
 cargo build --release        # stable, zero dependencies — nothing downloaded, ~9 s
-# -> target/release/eve-bridge   (eve-bridge.exe on Windows; 430 KB on Windows x64)
+# -> target/release/sphere-bridge   (sphere-bridge.exe on Windows; 430 KB on Windows x64)
 ```
 
 Optional **slim build** (nightly `build-std` + `panic_immediate_abort`, ~45% smaller binary):
@@ -35,7 +35,7 @@ Optional **slim build** (nightly `build-std` + `panic_immediate_abort`, ~45% sma
 rustup component add rust-src --toolchain nightly
 cargo +nightly build --release -Z build-std=std,panic_abort \
     -Z build-std-features=panic_immediate_abort --target x86_64-pc-windows-msvc
-# -> target/x86_64-pc-windows-msvc/release/eve-bridge.exe   (238 KB)
+# -> target/x86_64-pc-windows-msvc/release/sphere-bridge.exe   (238 KB)
 ```
 
 Rust 1.75+ (edition 2021). The release profile uses `opt-level = "z"`, LTO, `panic = "abort"` and
@@ -44,14 +44,14 @@ Rust 1.75+ (edition 2021). The release profile uses `opt-level = "z"`, LTO, `pan
 
 ## Run / install
 
-Identical command surface to `../eve_bridge.py`:
+Identical command surface to `../sphere_bridge.py`:
 
 ```bash
-eve-bridge --config ~/.config/eve-bridge/mainframe-agy.config.json     # foreground with saved config
-eve-bridge --install --system myline-agy --harness antigravity --cwd ~/work \
-    --intro "Eve on <hostname> — Antigravity CLI" --auto-approve
-eve-bridge --install --dry-run --system ...                            # preview only
-eve-bridge --uninstall --system myline-agy [--config FILE]             # stop + remove + unregister
+sphere-bridge --config ~/.config/sphere-bridge/mainframe-agy.config.json     # foreground with saved config
+sphere-bridge --install --system myline-agy --harness antigravity --cwd ~/work \
+    --intro "agent on <hostname> — Antigravity CLI" --auto-approve
+sphere-bridge --install --dry-run --system ...                            # preview only
+sphere-bridge --uninstall --system myline-agy [--config FILE]             # stop + remove + unregister
 ```
 
 - **Harness presets**: `codex` (`codex exec --json … -` with the prompt on stdin, `--json` parsing,
@@ -65,13 +65,13 @@ eve-bridge --uninstall --system myline-agy [--config FILE]             # stop + 
 - **Migrating a running Python line to native (no flags re-typed)** — stop the old service, then
   install the native binary reusing the same config file:
   ```bash
-  systemctl --user disable --now eve-bridge-<id>.service      # Linux (or kill the PID from <id>.pid; Windows: --install overwrites the Run entry)
-  eve-bridge --install --config ~/.config/eve-bridge/<id>.config.json
+  systemctl --user disable --now sphere-bridge-<id>.service      # Linux (or kill the PID from <id>.pid; Windows: --install overwrites the Run entry)
+  sphere-bridge --install --config ~/.config/sphere-bridge/<id>.config.json
   ```
   `--install --config` reads every setting from the existing config (same schema), rewrites it,
   swaps the unit / Run entry to the native binary, starts it and waits until the line is online.
   Same system id, same model catalog, transcript state in `<id>.json` carries over. (Don't run
-  `eve_bridge.py --uninstall` for this — it would unregister the line and delete the config.)
+  `sphere_bridge.py --uninstall` for this — it would unregister the line and delete the config.)
 
 ## Not supported
 

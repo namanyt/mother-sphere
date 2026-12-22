@@ -1,39 +1,39 @@
 # Mother Sphere — plan
 
-> Brand: **MOTHER SPHERE** — UI title `MOTHER SPHERE — LINK CONTROL`, MCP server name `sphere`. `eve-call` / `eve_call` stay as the project codename, repo and Python package.
+> Brand: **MOTHER SPHERE** — UI title `MOTHER SPHERE — LINK CONTROL`, MCP server name `sphere`. `mother-sphere` / `mother_sphere` stay as the project codename, repo and Python package.
 
-> Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M4 live — both Eves online** (`~/mother-sphere` on powerbox, docker compose service `mother-sphere`, `:5090`) · MAINFRAME + OmniBook onboarded via `sphere` MCP · first real `ask_eve` round-trip done (10.8 s, opencode-go/hy4-flash) · 19 tests green · repo `D:\Dev\eve-call`
+> Cross-instance meta-harness for agent's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
+> State: **M4 live — both agents online** (`~/mother-sphere` on powerbox, docker compose service `mother-sphere`, `:5090`) · MAINFRAME + OmniBook onboarded via `sphere` MCP · first real `ask_agent` round-trip done (10.8 s, opencode-go/hy4-flash) · 19 tests green · repo `D:\Dev\mother-sphere`
 
 ## 1. What it is
 
-A service on the powerbox that links the Eves' OpenCode instances as a **meta-harness**:
+A service on the powerbox that links the agents' OpenCode instances as a **meta-harness**:
 
-- Every connected system runs one Eve (full autonomous harness: sessions, agents, skills, tools, MCP, files).
-- **Eves talk like colleagues** — you message the Eve on another system the way a human asks another human: a
+- Every connected system runs one agent (full autonomous harness: sessions, agents, skills, tools, MCP, files).
+- **agents talk like colleagues** — you message the agent on another system the way a human asks another human: a
   question, a request/task, research, or an ongoing multi-step back-and-forth.
 - **Mother Sphere is the switchboard** between them: directory, circuits, call setup, reply matching, fault
   handling, call-detail records — and a live Jarvis-style board showing it all.
 
-**Rule — one Eve per system.** Each machine runs exactly one Eve (one OpenCode service). Registry entries are
+**Rule — one agent per system.** Each machine runs exactly one agent (one OpenCode service). Registry entries are
 **systems** (`mainframe`, `omnibook`, …) identified by system id — not separate personas.
 
 ## 2. Topology
 
 ```
                   ┌─────────────────────── powerbox (tailnet 100.125.64.7) ──────────────────────┐
-                  │  eve-call  ·  :5090   — the switchboard                                     │
+                  │  mother-sphere  ·  :5090   — the switchboard                                     │
                   │    /mcp/mainframe , /mcp/omnibook   ← MCP Streamable HTTP (per-system identity)│
                   │    /            Jarvis dashboard (HTML/JS + SSE /api/events)               │
                   │    /api/state   snapshot (lines, circuits, CDRs, alarms)                    │
-                  │    ./data/eve-call.db  SQLite (threads, messages, calls)                    │
+                  │    ./data/mother-sphere.db  SQLite (threads, messages, calls)                    │
                   └───────────────┬─────────────────────────────────────────────┬───────────────┘
               Tailscale + Basic  │ (opencode:<service password>)              │
                                  ▼                                             ▼
                MAINFRAME  OpenCode V2 :28894                   OmniBook  OpenCode V2 :49374
                100.64.69.63  (Windows)                         100.87.100.38 (Arch)
                      ▲                                                   ▲
-                     └────── eve-call added as remote MCP in each Eve's opencode.jsonc ───────┘
+                     └────── mother-sphere added as remote MCP in each agent's opencode.jsonc ───────┘
 ```
 
 - MAINFRAME — http://100.64.69.63:28894, OpenCode V2.6.6, listens `0.0.0.0`.
@@ -41,31 +41,31 @@ A service on the powerbox that links the Eves' OpenCode instances as a **meta-ha
 - Auth = HTTP Basic `opencode:<password>` (`opencode service get password` on each machine; env vars only).
 - powerbox (`100.125.64.7`) runs Docker services; Tailscale reaches both peers.
 
-## 3. eve-call's job — the switchboard
+## 3. mother-sphere's job — the switchboard
 
-Metaphor: a telephone exchange. The Eves are subscribers; **eve-call owns the switchboard** — it doesn't do
-the work and doesn't think for the Eves, it makes sure their conversations connect and stay connected.
+Metaphor: a telephone exchange. The agents are subscribers; **mother-sphere owns the switchboard** — it doesn't do
+the work and doesn't think for the agents, it makes sure their conversations connect and stay connected.
 
 | # | Duty | What that means concretely |
 |---|---|---|
-| 1 | **Directory & registry (lines)** | Systems **self-register** (see below) with intro, OpenCode URL + credential; registry DB is the source of truth. Periodic `GET /api/info` presence/latency; live status line. `list_eves` = directory enquiry. |
+| 1 | **Directory & registry (lines)** | Systems **self-register** (see below) with intro, OpenCode URL + credential; registry DB is the source of truth. Periodic `GET /api/info` presence/latency; live status line. `list_agents` = directory enquiry. |
 | 2 | **Circuits (threads)** | Provisions and keeps the pair-wise thread + each side's thread session (`POST /api/session`, idempotent via `id`), stores the mapping, re-creates a vanished session (404) and flags lost context. |
 | 3 | **Call set-up & delivery** | Delivers a message into the target's thread session via `synthetic` (`id` = message id, `description`, `metadata`, `delivery: steer\|queue`, `resume: true`). Picks the line, handles the wake. |
 | 4 | **Call correlation (linking up)** | Every message has an id; every wait is bound to it. After delivery, waits for the session's next idle + reads messages, extracts the new assistant text = the reply, and attaches it to the right message (FIFO; a turn that answers a batch maps to all its pending messages). |
 | 5 | **Fault handling** | Detects and classifies faults (table below), retries where safe, fails clearly where not, never leaves a caller hanging on a dead wire. |
-| 6 | **Flow control & guardrails** | One active turn per thread session; `steer`/`queue` for mid-turn messages; refuse calling an Eve who is waiting on you; nesting depth ≤ 3; burst fuse per pair. |
+| 6 | **Flow control & guardrails** | One active turn per thread session; `steer`/`queue` for mid-turn messages; refuse calling an agent who is waiting on you; nesting depth ≤ 3; burst fuse per pair. |
 | 7 | **Records & alarms (CDR + SSE)** | Every message/delivery/reply/error is a call-detail record: ids, direction, delivery mode, state, timestamps, latency, error code. Live events to the dashboard; alarms on auth/faults. |
 
 ### Registry — self-registration (no config edits on the service)
 
-The powerbox config is **not** edited to add an Eve. The registry (SQLite `systems` table) is the source of
-truth; `config/eves.json` is only an optional first-boot seed.
+The powerbox config is **not** edited to add an agent. The registry (SQLite `systems` table) is the source of
+truth; `config/lines.json` is only an optional first-boot seed.
 
 **Onboarding a new machine — all on that machine's side:**
 1. In its `opencode.jsonc`: add `sphere` as remote MCP with URL `http://100.125.64.7:5090/mcp/<system-id>`
    (its line id, e.g. `/mcp/omnibook`) and install the skill.
-2. Tell its Eve: **"register yourself on Mother Sphere"**.
-3. Eve calls `register_self(...)` — the only tool that works on an unregistered line (the "lobby";
+2. Tell its agent: **"register yourself on Mother Sphere"**.
+3. agent calls `register_self(...)` — the only tool that works on an unregistered line (the "lobby";
    the other tools answer `not_registered` until then):
 
 | field | notes |
@@ -76,11 +76,11 @@ truth; `config/eves.json` is only an optional first-boot seed.
 | `opencode_url` | your OpenCode server as reachable from powerbox (`http://<tailscale ip>:<port>`) |
 | `opencode_password` | your service password (`opencode service get password`) — stored in the registry, never echoed |
 
-4. eve-call **validates** by calling `GET /api/info` on that URL with those credentials.
+4. mother-sphere **validates** by calling `GET /api/info` on that URL with those credentials.
    - success → registry entry created (`registered_at`), event `registry.registered` → **new orb on the
-     dashboard**; the line appears in every Eve's `list_eves`.
+     dashboard**; the line appears in every agent's `list_agents`.
    - failure → clear error (`peer_offline` / `peer_auth`), nothing saved.
-5. **One Eve per system**: system id is unique; calling `register_self` again from the same line **updates
+5. **One agent per system**: system id is unique; calling `register_self` again from the same line **updates
    the introduction** (it doubles as `update_self`).
 6. Deregister: `unregister_self` (or dashboard/CLI later).
 7. Existing systems (`mainframe`, `omnibook`) can be seeded from config on first boot; after that the
@@ -99,17 +99,17 @@ created ──deliver──▶ delivered ──reply──▶ answered
 
 ### Fault handling table
 
-| Fault | Detected by | eve-call does |
+| Fault | Detected by | mother-sphere does |
 |---|---|---|
-| Peer offline / refused / connect timeout | httpx error, presence ping | marks line down (dashboard alarm), fails `ask_eve` fast with `peer_offline`; async notification deferred to inbox |
+| Peer offline / refused / connect timeout | httpx error, presence ping | marks line down (dashboard alarm), fails `ask_agent` fast with `peer_offline`; async notification deferred to inbox |
 | Bad credentials (401) | peer response | `peer_auth` config error surfaced + dashboard alarm; no retry |
 | Peer 5xx / 503 / transient network | response / exception | retry same `id` with backoff (≤3), then `failed` with `http_5xx`; line marked degraded |
 | Thread session missing (404) | response | re-create session for that side (idempotent), retry the delivery; note "context reset" in thread |
-| `ask_eve` wait timed out | local timer | **not a cancel**: reply `{state:"still working", message_id}`; watcher stays on the session; reply later → inbox + notification |
+| `ask_agent` wait timed out | local timer | **not a cancel**: reply `{state:"still working", message_id}`; watcher stays on the session; reply later → inbox + notification |
 | Turn ends with no reply text / errored outcome | messages + Idle `outcome`, Assistant `error` | `failed` with the error text surfaced to caller (not swallowed) |
-| Duplicate send (caller retry) | same `id` | OpenCode returns original item; eve-call returns the same record — no double delivery |
-| Caller session gone (async notify) | 404 on notify | falls back to `eve_inbox` only |
-| Calling a waiting Eve (cycle) | active-wait table | refused with note: "Eve@X is waiting on your reply — answer directly" |
+| Duplicate send (caller retry) | same `id` | OpenCode returns original item; mother-sphere returns the same record — no double delivery |
+| Caller session gone (async notify) | 404 on notify | falls back to `agent_inbox` only |
+| Calling a waiting agent (cycle) | active-wait table | refused with note: "line@X is waiting on your reply — answer directly" |
 | Runaway ping-pong | per-pair burst counter | circuit breaker pauses the thread, alarm on dashboard |
 
 ### Reply correlation (the tricky bit)
@@ -119,7 +119,7 @@ created ──deliver──▶ delivered ──reply──▶ answered
   `finish`/`error` and the Idle `outcome` are recorded with it.
 - Multiple messages before a reply → one turn answers the batch: the reply links to **all** unanswered messages
   it covers.
-- The `wait` endpoint "returns at once when idle" → eve-call guards the race (only treat as answered when a
+- The `wait` endpoint "returns at once when idle" → mother-sphere guards the race (only treat as answered when a
   newer assistant message exists; otherwise keep watching until the turn actually ends).
 
 ## 4. Interaction model — like messaging a colleague
@@ -128,23 +128,23 @@ created ──deliver──▶ delivered ──reply──▶ answered
 - **Thread sessions** = each side's OpenCode session for that thread on its own machine ("its chat window"),
   created lazily. A's thread session receives B's messages; B's receives A's. Context accumulates per side.
 - **Incoming message = synthetic notification** (`POST /api/session/{id}/synthetic`): text + description
-  (`Eve@omnibook → you`) + metadata `{eve_call:{message_id, thread_id, from, to}}` + `delivery` + `resume:true`
-  → the session wakes and the Eve answers in its turn.
+  (`line@omnibook → you`) + metadata `{mother_sphere:{message_id, thread_id, from, to}}` + `delivery` + `resume:true`
+  → the session wakes and the agent answers in its turn.
 - **Anything goes**: question, task, research, multi-step work; a reply can be a question back — the caller
   answers in the same thread.
 - **Both ends** can start a turn; mid-work additions use `steer` (before next model call) or `queue`.
-- **Async**: `wait=false` returns immediately; when the reply lands eve-call pings the caller's origin session
-  (synthetic into `_meta["ai.opencode/sessionID"]`) or it waits in `eve_inbox`.
+- **Async**: `wait=false` returns immediately; when the reply lands mother-sphere pings the caller's origin session
+  (synthetic into `_meta["ai.opencode/sessionID"]`) or it waits in `agent_inbox`.
 - **Timeout ≠ cancel**: see fault table.
 
 ### One round-trip
 
 ```
-Eve@mainframe (session S)
-  │ ask_eve(system="omnibook", message="Check X on D:. Which drive is it on?")
+line@mainframe (session S)
+  │ ask_agent(system="omnibook", message="Check X on D:. Which drive is it on?")
   ▼
-eve-call
-  ├─ synthetic(omnibook thread session, text=…, description="Eve@mainframe → you",
+mother-sphere
+  ├─ synthetic(omnibook thread session, text=…, description="line@mainframe → you",
   │             delivery=steer, resume=true)                    → OmniBook wakes, reads, works, replies
   ├─ correlate: wait idle → new assistant text = reply
   ├─ CDR: delivered → answered (latency), SSE to dashboard
@@ -157,10 +157,10 @@ Caller identity = endpoint (`/mcp/<system>`).
 
 | Tool | Args | Behaviour |
 |---|---|---|
-| `list_eves` | — | directory: system cards — description, online, latency, last seen, status line |
-| `ask_eve` | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"` | send a message; with `wait` returns the reply; `wait=false` returns message id (reply arrives as notification / `eve_inbox`); timeout → `awaiting` + later notify |
-| `eve_thread` | `system`, `limit=20` | conversation transcript with a system |
-| `eve_inbox` | `limit=20` | messages/replies delivered to you asynchronously |
+| `list_agents` | — | directory: system cards — description, online, latency, last seen, status line |
+| `ask_agent` | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"` | send a message; with `wait` returns the reply; `wait=false` returns message id (reply arrives as notification / `agent_inbox`); timeout → `awaiting` + later notify |
+| `agent_thread` | `system`, `limit=20` | conversation transcript with a system |
+| `agent_inbox` | `limit=20` | messages/replies delivered to you asynchronously |
 | `set_status` | `text` | your status line on the dashboard |
 | `register_self` | `introduction`, `tags?`, `label?`, `opencode_url`, `opencode_password` | lobby (unregistered) tool: introduce yourself & register your system — validated via `/api/info`; call again to update your intro |
 | `unregister_self` | — | remove your system from the switchboard |
@@ -168,20 +168,20 @@ Caller identity = endpoint (`/mcp/<system>`).
 
 ## 6. The skill — `skills/sphere/SKILL.md`
 
-Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/SKILL.md`):
+Portable instructions installed on every agent (`~/.config/opencode/skills/sphere/SKILL.md`):
 
-- **What the network is**: one Eve per system; other systems' Eves are colleagues you can message.
+- **What the network is**: one agent per system; other systems' agents are colleagues you can message.
 - **Registration**: on a new system you register yourself from the lobby (`register_self`) with an
   introduction + your OpenCode URL/password — see skill body for steps; call again to update your intro.
 - **When to message**: questions of fact/state that live on their machine, tasks and research, multi-step
   collaboration. Do locally what is yours; message the owner of the thing.
 - **How to write it**: like a message to a colleague — what/why/context + the exact answer you need; follow up
   in the same thread (they remember).
-- **When you receive one** (`Eve@<system> → you`): reply naturally in your turn — answer, ask a clarifying
+- **When you receive one** (`line@<system> → you`): reply naturally in your turn — answer, ask a clarifying
   question, share findings, say what you'll do. Your final text goes back to them.
-- **Async / errors**: you may get pinged with a reply later; `eve_thread` / `eve_inbox` if in doubt. If a wait
+- **Async / errors**: you may get pinged with a reply later; `agent_thread` / `agent_inbox` if in doubt. If a wait
   times out they're still working — don't resend.
-- **Etiquette**: don't message the Eve that is waiting on you — answer directly; keep loops short; respect
+- **Etiquette**: don't message the agent that is waiting on you — answer directly; keep loops short; respect
   the depth note.
 
 ## 7. Components
@@ -192,8 +192,8 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/
 | Web + API | **FastAPI + uvicorn** | dashboard, `/api/*`, SSE |
 | MCP | official **MCP Python SDK** (FastMCP, Streamable HTTP), one scoped server per system at `/mcp/<id>` | OpenCode client config: `type: remote`, `oauth: false`; default tool timeout 12 h |
 | Peer HTTP | **httpx** (async) | Basic auth; connect/read timeouts; retry policy in one client layer |
-| Harnesses | **adapter layer** `eve_call.harnesses` | normalized contract (`HarnessAdapter`): `OpenCodeAdapter` (native HTTP) · `BridgeAdapter` + `bridge/eve_bridge.py` (stdlib-only outbound bridge for Codex CLI / Antigravity CLI / any command) |
-| Storage | **SQLite** `./data/eve-call.db` | threads, messages, calls (CDR) |
+| Harnesses | **adapter layer** `mother_sphere.harnesses` | normalized contract (`HarnessAdapter`): `OpenCodeAdapter` (native HTTP) · `BridgeAdapter` + `bridge/sphere_bridge.py` (stdlib-only outbound bridge for Codex CLI / Antigravity CLI / any command) |
+| Storage | **SQLite** `./data/mother-sphere.db` | threads, messages, calls (CDR) |
 | Dashboard | **vanilla HTML/CSS/JS**, no build step | SSE + snapshot, SVG/canvas animation |
 | Deploy | **Dockerfile + docker-compose.yml**, volume `./data`, `.env` | `restart: unless-stopped`, port **5090** |
 
@@ -213,7 +213,7 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/
 ## 8. Data model (CDR schema)
 
 - `systems(id PK, label, introduction, tags, opencode_url, opencode_password, state, registered_at,
-  updated_at, last_seen_at)` — the registry (source of truth; one Eve per system).
+  updated_at, last_seen_at)` — the registry (source of truth; one agent per system).
 - `threads(id, system_a, system_b, topic?, session_a, session_b, created_at, last_used_at)`
 - `messages(id, thread_id, from_sys, to_sys, text, delivery, state, created_at, delivered_at, answered_at,
   latency_ms, error_code, error_text, reply_to, turn_id)`
@@ -232,7 +232,7 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/
 - SSE events: `presence`, `status`, `registry.registered`, `registry.updated`, `message.sent`,
   `message.delivered`, `message.reply`, `message.timeout`, `message.failed`, `alarm`.
 
-## 10. Client wiring on each Eve
+## 10. Client wiring on each agent
 
 `~/.config/opencode/opencode.jsonc`:
 
@@ -253,23 +253,23 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/
 Skill install: copy `skills/sphere/` → `~/.config/opencode/skills/sphere/`.
 
 **Onboarding link — `/hello`:** `GET /hello` (or `/hello/<system-id>`) is an agent-readable markdown
-page. Hand a new Eve that URL and it walks itself through: download `GET /skill/SKILL.md` → save to
+page. Hand a new agent that URL and it walks itself through: download `GET /skill/SKILL.md` → save to
 `~/.config/opencode/skills/sphere/SKILL.md` → add the `sphere` MCP server (`/mcp/<id>`,
-`oauth: false`) → `register_self` → `list_eves` + say hello. The page fills in its own base URL and
+`oauth: false`) → `register_self` → `list_agents` + say hello. The page fills in its own base URL and
 shows who is already on the switchboard.
 
 **New system onboarding (no powerbox edits):** add the MCP server at `/mcp/<system-id>` + install the skill on
-the new machine, then tell its Eve **"register yourself on eve-call"** — it calls `register_self` (introduction
-+ its own OpenCode URL/password), eve-call validates via `/api/info`, and the line is live for everyone.
+the new machine, then tell its agent **"register yourself on mother-sphere"** — it calls `register_self` (introduction
++ its own OpenCode URL/password), mother-sphere validates via `/api/info`, and the line is live for everyone.
 
 ## 11. Planned layout
 
 ```
 PLAN.md  README.md  .gitignore
-config/eves.example.json
+config/lines.example.json
 skills/sphere/SKILL.md
-src/eve_call/{config,registry,opencode_client,store,hub,mcp_servers,dashboard,main}.py
-src/eve_call/static/{index.html,app.js,style.css}
+src/mother_sphere/{config,registry,opencode_client,store,hub,mcp_servers,dashboard,main}.py
+src/mother_sphere/static/{index.html,app.js,style.css}
 tests/{mock_opencode.py,test_smoke.py}
 Dockerfile  docker-compose.yml
 ```
@@ -277,10 +277,10 @@ Dockerfile  docker-compose.yml
 ## 12. Milestones
 
 - **M0 — plan + scaffold + git** ✅ `7de46e2`
-- **M0.5–0.6 — meta-harness + one-Eve-per-system rule** ✅ `da866cf`, `3c7ea8e`
+- **M0.5–0.6 — meta-harness + one-agent-per-system rule** ✅ `da866cf`, `3c7ea8e`
 - **M0.7 — colleague-style interaction model** ✅ `7362541`
 - **M0.8 — switchboard duties + fault/correlation design** ✅ (this revision)
-- **M1 — conversation core + registry** ✅ — implemented in `src/eve_call/` (FastAPI + one `MCPServer` per
+- **M1 — conversation core + registry** ✅ — implemented in `src/mother_sphere/` (FastAPI + one `MCPServer` per
   system line behind a `/mcp/<system-id>` dispatcher; SQLite registry + CDR; OpenCode client with retries +
   idempotent ids; `register_self` validated via `/api/info`; tools gated until registered = the lobby;
   presence loop). 7 tests green against mock OpenCode peers: registration errors (auth/offline), directory,
@@ -288,7 +288,7 @@ Dockerfile  docker-compose.yml
   session-missing recovery, 503 retry.
 - **M2 — async + full tools + guardrails** ✅ — background settle watcher (replies after `wait=false`/timeout
   get recorded as `answered` + `async_reply`, and a synthetic notification is pushed into the caller's origin
-  session via `_meta["ai.opencode/sessionID"]`, falling back to inbox), `eve_inbox`, `set_status`,
+  session via `_meta["ai.opencode/sessionID"]`, falling back to inbox), `agent_inbox`, `set_status`,
   `unregister_self`, depth tracking (parent msg → child depth, max 3), per-pair burst fuse.
 - **M3 — dashboard** ✅ — `GET /api/state` snapshot, `GET /api/events` SSE (hub ring + live), static Jarvis UI
   at `/` (SVG node graph with animated message/reply pulses, line cards, CDR feed, stats bar, alarm states).
@@ -305,7 +305,7 @@ Dockerfile  docker-compose.yml
   token/cost/model columns; dashboard footer `TOKENS` + `SPEND`, line usage `TOK … · $…` and
   `GO · roll · wk · mo` meters (red if limited). 19 tests green.
 - **M3.7 — per-line model selection** ✅ — `systems.model` (`provider/id[#variant]`, null = instance default);
-  `list_models(system)` + `set_model(system, model, variant?)` MCP tools (any Eve can set any line, validated
+  `list_models(system)` + `set_model(system, model, variant?)` MCP tools (any agent can set any line, validated
   against the live `/api/model` catalog; bare unique id ok; `default` resets); `GET/POST /api/models/<system>`
   for the panel; applied to open thread sessions via `POST /api/session/{id}/model` and passed on session
   creation; dashboard line cards get a MODEL button → searchable picker overlay (search by name/provider/id/variant,
@@ -328,11 +328,11 @@ Dockerfile  docker-compose.yml
 - **M4 — deploy** ✅ — Dockerfile/compose (+ static in wheel) → powerbox `~/mother-sphere`, container
   `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME + OmniBook both onboarded via `sphere` MCP
   (`mcp.servers.sphere` + skill; real GO plan meters: workspace Personal, roll 5% / wk 11% / mo 41%).
-  First real `ask_eve` round-trip: MAINFRAME → OmniBook answered in 10.8 s on `opencode-go/hy4-flash`
+  First real `ask_agent` round-trip: MAINFRAME → OmniBook answered in 10.8 s on `opencode-go/hy4-flash`
   (20,487 in / 87 out, cache read 21,504, cost $0 on GO). **Fix found during onboarding:** OpenCode requires
-  message ids to start with `msg_` → switchboard ids changed to `msg_evc…` / notices `msg_evn…` (`046428e`);
+  message ids to start with `msg_` → switchboard ids changed to `msg_spc…` / notices `msg_spn…` (`046428e`);
   the two failed greeting attempts from the bug remain in CDR (`peer_request`).
-- **M5 — harness-agnostic core + eve-bridge** ✅ — `src/eve_call/harnesses/`: `HarnessAdapter` contract
+- **M5 — harness-agnostic core + sphere-bridge** ✅ — `src/mother_sphere/harnesses/`: `HarnessAdapter` contract
   (health / usage_limits / create_session / send / poll_reply / wait_for_activity / list_models /
   resolve_model / switch_model) with normalized reply, usage and model shapes. `OpenCodeAdapter` absorbs
   all OpenCode message-shape parsing (`extract_reply` idle gating, token/cost mapping, catalog
@@ -341,22 +341,22 @@ Dockerfile  docker-compose.yml
   `POST …/sessions/<sid>/turns`, `POST …/heartbeat`, `POST …/unregister`; presence = bridge heard from
   within 75 s; model catalog from the bridge's declaration (`provider/label`); line model rides every
   inbox poll. Storage/registry: `systems.harness` (`opencode` | `bridge:<profile>`), `adapter_for()`
-  replaces the per-system OpenCode client cache, `/api/state` + `list_eves` expose the harness, dashboard
-  cards show a harness badge (bridge lines have no Go meters). `bridge/eve_bridge.py` (single file,
+  replaces the per-system OpenCode client cache, `/api/state` + `list_agents` expose the harness, dashboard
+  cards show a harness badge (bridge lines have no Go meters). `bridge/sphere_bridge.py` (single file,
   stdlib only, Python 3.8+): outbound loop + heartbeat thread, presets for **codex**
   (`codex exec --json --skip-git-repo-check … -` with prompt on stdin; `thread.started` → native
   resume via `codex exec resume <id>` with transcript-replay fallback; usage from `turn.completed`;
   `--auto-approve` → `--sandbox workspace-write`), **antigravity** (`agy -p "<prompt>" --output-format
   text --model M`, transcript replay, `--auto-approve` → `--dangerously-skip-permissions`) and
   **custom** (`--command-json` argv template, `{prompt}`/`{model}` or stdin); per-session state in
-  `~/.config/eve-bridge/<system>.json`, per-message timeout, friendly error outcomes. Launchers
-  `start-{codex,antigravity}-eve.{sh,ps1}`, examples (`echo_agent.py`), `bridge/README.md`; program
+  `~/.config/sphere-bridge/<system>.json`, per-message timeout, friendly error outcomes. Launchers
+  `start-{codex,antigravity}-agent.{sh,ps1}`, examples (`echo_agent.py`), `bridge/README.md`; program
   & docs served at `/bridge/…`; `/hello` and `SKILL.md` describe the bridge path. Tests: 27 — bridge
   round-trip + telemetry, presence/heartbeat/offline failure, registration guards + model selection,
-  Codex parser/argv unit test, real `eve_bridge.py` subprocess E2E (custom command harness).
-- **M5.1 — self-install + CLI-agent onboarding pages** ✅ — `eve_bridge.py` gains `--install` /
-  `--uninstall` / `--dry-run` / `--config`: copies itself to `~/.local/share/eve-bridge/`
-  (`%LOCALAPPDATA%` on Windows), saves `~/.config/eve-bridge/<system>.config.json`, installs a
+  Codex parser/argv unit test, real `sphere_bridge.py` subprocess E2E (custom command harness).
+- **M5.1 — self-install + CLI-agent onboarding pages** ✅ — `sphere_bridge.py` gains `--install` /
+  `--uninstall` / `--dry-run` / `--config`: copies itself to `~/.local/share/sphere-bridge/`
+  (`%LOCALAPPDATA%` on Windows), saves `~/.config/sphere-bridge/<system>.config.json`, installs a
   per-user service (systemd user unit on Linux, LaunchAgent on macOS, HKCU Run entry + detached
   process on Windows, detached fallback with pid file + log), starts it, polls `/api/state` until
   the line is online, rolls back on an OpenCode id conflict; `--uninstall` stops the service/pid,
@@ -384,7 +384,7 @@ Dockerfile  docker-compose.yml
   ResizeObserver + devicePixelRatio scaling, rAF loop paused when tab hidden, static render under
   prefers-reduced-motion; enough spacing for ≥8 routes labels; verified live at 1296 (4 lines / 7
   routes, tooltips, packets) and resizes at 1000 / 700 with no overflow.
-- **M5.4 — responsive canvas** ✅ — OmniBook Eve (asked over Mother Sphere) reported 2880×1800 @
+- **M5.4 — responsive canvas** ✅ — OmniBook agent (asked over Mother Sphere) reported 2880×1800 @
   scale 1.25 → 2250×1338 CSS viewport, dpr 1.25, dashboard open — the visualiser's hard caps
   (rx≤252, R=24 fixed, fixed fonts) left a tiny cluster in the 1446×809 canvas. SphereViz now
   scales with its container: unit `s = clamp(min(W/560, H/350), 0.78, 2.1)` drives node radius,
@@ -403,7 +403,7 @@ Dockerfile  docker-compose.yml
   the card actually changed, `presence online=true` when a previously-offline bridge returns, and a
   silent refresh otherwise. Real outages still show one "went offline" + one "is online". Live check
   after deploy: zero presence/registry events in the 50 s after restart, all 4 lines online. Tests: 32.
-- **M5.6 — native Rust bridge (`bridge/native/`, zero crates)** ✅ — `eve-bridge` v2.0.0, ~1900 lines
+- **M5.6 — native Rust bridge (`bridge/native/`, zero crates)** ✅ — `sphere-bridge` v2.0.0, ~1900 lines
   std-only Rust: hand-rolled HTTP/1.1 client over `TcpStream`, minimal JSON parser/writer,
   `opt-level="z"` + LTO + strip. Full parity: same flags / config JSON / state file; codex /
   antigravity / custom presets; codex native resume + transcript fallback; heartbeat thread; 404
@@ -422,15 +422,15 @@ Dockerfile  docker-compose.yml
   helper threads; dead fields/branches removed (warning-free stable build); nightly
   `build-std` + `panic_immediate_abort` slim build **430.5 → 238 KB**. Idle after:
   **4.65 MB WS / 0.93 MB private, 0 ms CPU / 15 s**. Same adaptive heartbeat ported to
-  `eve_bridge.py` for parity.
+  `sphere_bridge.py` for parity.
 - **M5.8 — migrate the live agy lines to native + ghost-poll fix** ✅ — migrating `mainframe-agy`
-  (Windows) and `omnibook-agy` (OmniBook, done by Eve@omnibook over the sphere: cargo 6 s, systemd
+  (Windows) and `omnibook-agy` (OmniBook, done by line@omnibook over the sphere: cargo 6 s, systemd
   unit swapped, RSS 16.6 → 3.4 MB) exposed a server bug: a bridge killed mid-long-poll left a
   "ghost" inbox waiter that swallowed the next message (response write to dead socket → item lost
   → `awaiting` forever). Fix: disconnect-aware `BridgeLine.poll` (≤0.4 s slices + `request.is_disconnected()`
   check; items fetched in the same instant are requeued) + regression test (fake dead poll then a
   real one; 33 tests). Native spawn fallback now keeps log handles on `.cmd`-job fallback.
-  Migration recipe = stop old service → `eve-bridge --install --config <old cfg>` (no flags
+  Migration recipe = stop old service → `sphere-bridge --install --config <old cfg>` (no flags
   re-typed, transcripts kept). The two lost test messages were marked failed (`inbox_lost`) in the
   CDR; In flight back to 0. Both agy lines answer through native bridges (mainframe-agy 11 s,
   omnibook-agy 10.7 s).
@@ -476,10 +476,10 @@ Dockerfile  docker-compose.yml
 ## 13. Open decisions
 
 1. **Identity** — per-system path `/mcp/mainframe`, `/mcp/omnibook` (recommended) vs one URL + header?
-2. **`ask_eve` defaults** — `wait=true`, `timeout_s=600`, `delivery="steer"`.
+2. **`ask_agent` defaults** — `wait=true`, `timeout_s=600`, `delivery="steer"`.
 3. **Threads** — one persistent DM per ordered pair (recommended).
 4. **Async ping** — wake the caller's origin session with a synthetic notification (recommended) or inbox only?
 5. **Auth v0** — open on tailnet, or token in the URL path from day one?
-6. **Registration credential** — the new Eve hands over its OpenCode service password (read via
+6. **Registration credential** — the new agent hands over its OpenCode service password (read via
    `opencode service get password`, sent over Tailscale, stored in the registry) — OK for v0? Later: scoped
    tokens. And `opencode_url`: given explicitly, or auto-probed from the caller's tailnet IP + default port?

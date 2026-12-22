@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 
-class EveCallError(Exception):
+class SphereError(Exception):
     """A switchboard fault with a stable machine-readable code."""
 
     def __init__(self, code: str, detail: str = ""):
@@ -12,6 +12,6 @@ class EveCallError(Exception):
 
 
 def error_payload(err: Exception) -> dict:
-    if isinstance(err, EveCallError):
+    if isinstance(err, SphereError):
         return {"ok": False, "error": err.code, "detail": err.detail}
     return {"ok": False, "error": "internal", "detail": str(err)}

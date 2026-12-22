@@ -6,19 +6,19 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from .errors import EveCallError, error_payload
+from .errors import SphereError, error_payload
 from .hub import Hub, utcnow
 from .registry import Registry
 from .store import Store
 
 
 def _new_msg_id() -> str:
-    # OpenCode requires message ids to start with "msg_"; keep ours recognisable: msg_evc<20 hex>
-    return "msg_evc" + uuid.uuid4().hex[:20]
+    # OpenCode requires message ids to start with "msg_"; keep ours recognisable: msg_spc<20 hex>
+    return "msg_spc" + uuid.uuid4().hex[:20]
 
 
 def _new_thread_id() -> str:
-    return "evcth_" + uuid.uuid4().hex[:12]
+    return "spcth_" + uuid.uuid4().hex[:12]
 
 
 class Conversation:
@@ -38,7 +38,7 @@ class Conversation:
         self.burst_limit = burst_limit
         self.settle_timeout_s = settle_timeout_s
         self.notify_async = notify_async
-        # waiter_system -> {target_system, ...}: refuse calls back into an Eve that is waiting on you
+        # waiter_system -> {target_system, ...}: refuse calls back into an agent that is waiting on you
         self._waiting: dict[str, set[str]] = {}
         # pair_key -> [monotonic timestamps] for the burst circuit breaker
         self._burst: dict[str, list[float]] = {}
@@ -77,12 +77,12 @@ class Conversation:
             return sid
         system = self.registry.get(system_id)
         if not system:
-            raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
+            raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
         adapter = self.registry.adapter_for(system)
         peer = thread["system_b"] if col == "session_a" else thread["system_a"]
         sid = await adapter.create_session(
-            title=f"eve-call · with Eve@{peer}",
-            metadata={"eve_call": {"thread_id": thread["id"], "peer": peer}},
+            title=f"mother-sphere · with line@{peer}",
+            metadata={"mother_sphere": {"thread_id": thread["id"], "peer": peer}},
             model=system.get("model"),
         )
         self.store.set_thread_session(thread["id"], col, sid)
@@ -98,7 +98,7 @@ class Conversation:
         thread = self.ensure_thread(from_sys, to_sys)
         target = self.registry.get(to_sys)
         if not target:
-            raise EveCallError("unknown_system", f"no Eve registered for '{to_sys}'")
+            raise SphereError("unknown_system", f"no agent registered for '{to_sys}'")
         t0 = time.monotonic()
         msg_id = _new_msg_id()
         now = utcnow()
@@ -113,9 +113,9 @@ class Conversation:
         )
 
         adapter = self.registry.adapter_for(target)
-        hdr = f"[Eve@{from_sys} → you]" + (f" · depth {depth}/{self.max_depth}" if depth else "")
+        hdr = f"[line@{from_sys} → you]" + (f" · depth {depth}/{self.max_depth}" if depth else "")
         formatted = f"{hdr}\n{text}"
-        meta = {"eve_call": {"message_id": msg_id, "thread_id": thread["id"], "from": from_sys, "to": to_sys}}
+        meta = {"mother_sphere": {"message_id": msg_id, "thread_id": thread["id"], "from": from_sys, "to": to_sys}}
         sid: str | None = None
         try:
             for attempt in range(2):
@@ -123,10 +123,10 @@ class Conversation:
                 try:
                     await adapter.send(
                         sid, message_id=msg_id, text=formatted,
-                        description=f"Eve@{from_sys} → you", metadata=meta, delivery=delivery,
+                        description=f"line@{from_sys} → you", metadata=meta, delivery=delivery,
                     )
                     break
-                except EveCallError as e:
+                except SphereError as e:
                     if e.code == "session_missing" and attempt == 0:
                         # session vanished (peer reset/deleted it): recreate once and retry
                         self.store.set_thread_session(thread["id"], self._session_col(thread, to_sys), None)
@@ -134,7 +134,7 @@ class Conversation:
                         thread = self.store.get_thread_by_id(thread["id"])  # type: ignore[assignment]
                         continue
                     raise
-        except EveCallError as e:
+        except SphereError as e:
             self.store.update_message(msg_id, state="failed", error_code=e.code, error_text=e.detail[:500])
             self.hub.publish(
                 "message.failed", message_id=msg_id, from_sys=from_sys, to_sys=to_sys, error=e.code,
@@ -186,7 +186,7 @@ class Conversation:
         """Wait for the reply to `msg` on its thread session. Returns dict with state."""
         system = self.registry.get(msg["to_sys"])
         if not system:
-            return self._fail(msg["id"], "unknown_system", f"no Eve registered for '{msg['to_sys']}'")
+            return self._fail(msg["id"], "unknown_system", f"no agent registered for '{msg['to_sys']}'")
         adapter = self.registry.adapter_for(system)
         sid = msg.get("opencode_session_id")
         if not sid:
@@ -195,7 +195,7 @@ class Conversation:
         while True:
             try:
                 outcome = await adapter.poll_reply(sid, msg["id"])
-            except EveCallError as e:
+            except SphereError as e:
                 if e.code == "session_missing":
                     return self._fail(msg["id"], "session_missing", "the thread session disappeared while waiting")
                 return self._fail(msg["id"], e.code, e.detail)
@@ -224,7 +224,7 @@ class Conversation:
             # block until the line shows activity (returns at once when idle), then re-check
             try:
                 await adapter.wait_for_activity(sid, msg["id"], timeout=min(remaining, 10.0))
-            except EveCallError:
+            except SphereError:
                 pass
             await asyncio.sleep(0.2)
 
@@ -251,7 +251,7 @@ class Conversation:
                 adapter = self.registry.adapter_for(system)
                 try:
                     outcome = await adapter.poll_reply(sid, mid)
-                except EveCallError as e:
+                except SphereError as e:
                     if e.code == "session_missing":
                         return
                     await asyncio.sleep(1.0)
@@ -275,7 +275,7 @@ class Conversation:
                     return
                 try:
                     await adapter.wait_for_activity(sid, mid, timeout=min(max(deadline - time.monotonic(), 0.2), 10.0))
-                except EveCallError:
+                except SphereError:
                     pass
                 await asyncio.sleep(0.3)
         except asyncio.CancelledError:
@@ -299,19 +299,19 @@ class Conversation:
         adapter = self.registry.adapter_for(caller)
         snippet = text if len(text) <= 4000 else text[:4000] + " …"
         note = (
-            f"[eve-call] Eve@{msg['to_sys']} replied to your message "
+            f"[mother-sphere] line@{msg['to_sys']} replied to your message "
             f"\"{(msg['text'] or '')[:100]}\":\n\n{snippet}\n\n"
-            f"(message {msg['id']} — the reply is recorded; continue the thread with ask_eve if needed)"
+            f"(message {msg['id']} — the reply is recorded; continue the thread with ask_agent if needed)"
         )
-        note_id = "msg_evn" + str(msg["id"])[-20:]
+        note_id = "msg_spn" + str(msg["id"])[-20:]
         try:
             await adapter.send(
                 caller_session, message_id=note_id, text=note,
-                description=f"Eve@{msg['to_sys']} replied",
-                metadata={"eve_call": {"kind": "reply_notify", "message_id": msg["id"]}},
+                description=f"line@{msg['to_sys']} replied",
+                metadata={"mother_sphere": {"kind": "reply_notify", "message_id": msg["id"]}},
                 delivery="steer",
             )
-        except EveCallError as e:
+        except SphereError as e:
             self.hub.publish("notify.failed", message_id=msg["id"], error=e.code)
             return False
         self.store.update_message(msg["id"], notified=1)
@@ -341,7 +341,7 @@ class Conversation:
         stamps = [t for t in self._burst.setdefault(key, []) if now - t < self.burst_window_s]
         if len(stamps) >= self.burst_limit:
             self._burst[key] = stamps
-            raise EveCallError(
+            raise SphereError(
                 "burst_limit",
                 f"circuit breaker: {self.burst_limit} messages between {from_sys} and {to_sys} "
                 f"within {int(self.burst_window_s)}s — pause a moment before messaging again",
@@ -363,7 +363,7 @@ class Conversation:
         caller_session: str | None = None,
     ) -> dict:
         if from_sys == to_sys:
-            return {"ok": False, "error": "self_message", "detail": "you cannot message yourself over eve-call"}
+            return {"ok": False, "error": "self_message", "detail": "you cannot message yourself over mother-sphere"}
         if not message or not message.strip():
             return {"ok": False, "error": "bad_message", "detail": "message must not be empty"}
         if delivery not in ("steer", "queue"):
@@ -371,13 +371,13 @@ class Conversation:
         if not self.registry.get(to_sys):
             return {
                 "ok": False, "error": "unknown_system",
-                "detail": f"no Eve registered for '{to_sys}' (list_eves shows the directory)",
+                "detail": f"no agent registered for '{to_sys}' (list_agents shows the directory)",
             }
         timeout = max(1, min(int(timeout_s or self.default_timeout_s), self.max_timeout_s))
 
         try:
             self._burst_check(from_sys, to_sys)
-        except EveCallError as e:
+        except SphereError as e:
             return {"ok": False, "error": e.code, "detail": e.detail}
 
         depth = self._compute_depth(caller_session)
@@ -387,11 +387,11 @@ class Conversation:
                 "detail": f"delegation depth limit ({self.max_depth}) reached — do the work here instead of delegating further.",
             }
 
-        # guard: don't message an Eve that is currently waiting on your reply
+        # guard: don't message an agent that is currently waiting on your reply
         if from_sys in self._waiting.get(to_sys, set()):
             return {
                 "ok": False, "error": "caller_waiting",
-                "detail": f"Eve@{to_sys} is waiting on your reply right now — answer directly in your turn instead of messaging back.",
+                "detail": f"line@{to_sys} is waiting on your reply right now — answer directly in your turn instead of messaging back.",
             }
 
         msg = await self.deliver(
@@ -406,7 +406,7 @@ class Conversation:
             self._ensure_settler(msg)
             return {
                 "ok": True, "state": "delivered", "system": to_sys, "message_id": msg["id"],
-                "detail": "delivered — the reply will be recorded and sent to you as a notification / in eve_inbox.",
+                "detail": "delivered — the reply will be recorded and sent to you as a notification / in agent_inbox.",
             }
 
         self._waiting_add(from_sys, to_sys)
@@ -424,8 +424,8 @@ class Conversation:
             self._ensure_settler(self.store.get_message(msg["id"]) or msg)
             return {
                 "ok": True, "state": "awaiting", "system": to_sys, "message_id": msg["id"],
-                "detail": f"No reply within {timeout}s — the message is delivered and Eve@{to_sys} may still be working. "
-                          f"Don't resend; you will be notified when the reply lands (or check eve_thread later).",
+                "detail": f"No reply within {timeout}s — the message is delivered and line@{to_sys} may still be working. "
+                          f"Don't resend; you will be notified when the reply lands (or check agent_thread later).",
             }
         return {
             "ok": False, "error": out.get("error_code") or "turn_failed",
@@ -469,12 +469,12 @@ class Conversation:
         `query` filters by case-insensitive substrings over name / provider / ref / variants."""
         system = self.registry.get(system_id)
         if not system:
-            raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
+            raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
         adapter = self.registry.adapter_for(system)
         models = await adapter.list_models()
         try:
             default_ref = await adapter.default_model_ref()
-        except EveCallError:
+        except SphereError:
             default_ref = None
         out = []
         for m in models:
@@ -497,14 +497,14 @@ class Conversation:
                 "default": default_ref, "query": query or None, "total": total, "models": out}
 
     async def set_line_model(self, system_id: str, model: str | None, variant: str | None = None) -> dict:
-        """Set (or clear, with 'default') the model a line's Eve uses for Mother Sphere replies."""
+        """Set (or clear, with 'default') the model a line's agent uses for Mother Sphere replies."""
         system = self.registry.get(system_id)
         if not system:
-            return {"ok": False, "error": "unknown_system", "detail": f"no Eve registered for '{system_id}'"}
+            return {"ok": False, "error": "unknown_system", "detail": f"no agent registered for '{system_id}'"}
         adapter = self.registry.adapter_for(system)
         try:
             canonical, effective = await adapter.resolve_model(model, variant)
-        except EveCallError as e:
+        except SphereError as e:
             return error_payload(e)
 
         warnings: list[str] = []
@@ -518,7 +518,7 @@ class Conversation:
                 try:
                     await adapter.switch_model(sid, effective)
                     switched += 1
-                except EveCallError as e:
+                except SphereError as e:
                     if e.code == "session_missing":
                         self.store.set_thread_session(th["id"], col, None)
                         warnings.append("a thread session was missing — cleared so it gets recreated")

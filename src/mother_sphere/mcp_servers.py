@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from mcp.server.mcpserver import Context, MCPServer
 
-from .errors import EveCallError, error_payload
+from .errors import SphereError, error_payload
 
 if TYPE_CHECKING:
     from .app import Core
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 def _gate(core: "Core", system_id: str) -> dict:
     s = core.registry.get(system_id)
     if not s:
-        raise EveCallError(
+        raise SphereError(
             "not_registered",
             f"system '{system_id}' is not registered on Mother Sphere yet — call "
             f"register_self(introduction=..., opencode_url=..., opencode_password=...) first.",
@@ -51,15 +51,15 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
         instructions=(
             f"You are connected to Mother Sphere as the line for system '{system_id}'. "
             "If you are not registered yet, call register_self first (introduce yourself). "
-            "After that: list_eves shows the other Eves, ask_eve messages one of them like a "
-            "colleague (it waits for their reply), eve_thread shows your conversation history, "
-            "eve_inbox shows replies that arrived asynchronously."
+            "After that: list_agents shows the other agents, ask_agent messages one of them like a "
+            "colleague (it waits for their reply), agent_thread shows your conversation history, "
+            "agent_inbox shows replies that arrived asynchronously."
         ),
     )
 
     @server.tool(
         description=(
-            "Register (or update) the Eve on this system on the Mother Sphere switchboard. "
+            "Register (or update) the agent on this system on the Mother Sphere switchboard. "
             "Give an introduction (who you are, what you're good for, what lives on your machine), "
             "your own OpenCode server URL as reachable from the powerbox (http://<tailscale ip>:<port>) "
             "and your OpenCode service password. Validated by calling your /api/info; nothing is saved "
@@ -77,20 +77,20 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             )
             return json.dumps({
                 "ok": True, "system": rec["id"], "label": rec["label"],
-                "message": f"Eve@{rec['id']} is on the switchboard. You can now use list_eves, ask_eve and eve_thread.",
+                "message": f"line@{rec['id']} is on the switchboard. You can now use list_agents, ask_agent and agent_thread.",
             }, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
         except Exception as e:  # pragma: no cover
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
         description=(
-            "Directory of the other Eves on the Mother Sphere switchboard: system id, introduction card, "
+            "Directory of the other agents on the Mother Sphere switchboard: system id, introduction card, "
             "tags, status line, online status, latency."
         )
     )
-    async def list_eves() -> str:
+    async def list_agents() -> str:
         try:
             _gate(core, system_id)
             out = []
@@ -105,21 +105,21 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
                     "online": s["online"], "latency_ms": s["latency_ms"],
                     "last_seen_at": s["last_seen_at"],
                 })
-            return json.dumps({"ok": True, "you": system_id, "eves": out}, ensure_ascii=False)
-        except EveCallError as e:
+            return json.dumps({"ok": True, "you": system_id, "agents": out}, ensure_ascii=False)
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
         description=(
-            "Send a message to the Eve on another system (ask a question, request work/research, or keep "
+            "Send a message to the agent on another system (ask a question, request work/research, or keep "
             "a conversation going). By default blocks and returns their reply text. wait=false returns "
-            "right after delivery — the reply lands later as a notification (or in eve_inbox). "
+            "right after delivery — the reply lands later as a notification (or in agent_inbox). "
             "delivery='steer' reaches them before their next step even mid-work; 'queue' waits until "
             "their current turn finishes. If a wait times out the peer is still working: you'll be "
             "notified when the reply arrives (don't resend)."
         )
     )
-    async def ask_eve(
+    async def ask_agent(
         ctx: Context, system: str, message: str, wait: bool = True, timeout_s: int = 600,
         delivery: str = "steer",
     ) -> str:
@@ -131,39 +131,39 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
                 caller_session=_caller_session(ctx),
             )
             return json.dumps(res, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
-        description="Read the recent conversation (messages + replies) between you and the Eve on another system."
+        description="Read the recent conversation (messages + replies) between you and the agent on another system."
     )
-    async def eve_thread(system: str, limit: int = 20) -> str:
+    async def agent_thread(system: str, limit: int = 20) -> str:
         try:
             _gate(core, system_id)
             other = (system or "").strip().lower()
             rows = core.conv.thread_transcript(system_id, other, limit=limit)
             return json.dumps({"ok": True, "system": other, "messages": rows}, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
         description="Replies to your messages that arrived asynchronously — after a wait=false send or after a wait timed out."
     )
-    async def eve_inbox(limit: int = 20) -> str:
+    async def agent_inbox(limit: int = 20) -> str:
         try:
             _gate(core, system_id)
             items = core.conv.inbox(system_id, limit=limit)
             return json.dumps({"ok": True, "inbox": items}, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
-    @server.tool(description="Set your status line shown on the Mother Sphere dashboard and to the other Eves.")
+    @server.tool(description="Set your status line shown on the Mother Sphere dashboard and to the other agents.")
     async def set_status(text: str) -> str:
         try:
             _gate(core, system_id)
             rec = core.registry.set_status(system_id, text)
             return json.dumps({"ok": True, "system": system_id, "status": rec.get("status", "")}, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
@@ -179,12 +179,12 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             target = (system or system_id).strip().lower()
             res = await core.conv.list_models_for(target, query)
             return json.dumps(res, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
         description=(
-            "Choose which AI model a line (system) uses for Mother Sphere replies — any Eve may set any line, "
+            "Choose which AI model a line (system) uses for Mother Sphere replies — any agent may set any line, "
             "including your own. `model` takes 'provider/id' (or a bare unique id), optional '#variant' "
             "(or the variant arg), or 'default' to reset to the instance default. Validated against the "
             "system's live model catalog and applied to existing thread sessions right away."
@@ -196,18 +196,18 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             target = (system or "").strip().lower()
             res = await core.conv.set_line_model(target, model, variant)
             return json.dumps(res, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
-        description="Remove this system's Eve from the Mother Sphere switchboard (deregister). You can register_self again later."
+        description="Remove this system's agent from the Mother Sphere switchboard (deregister). You can register_self again later."
     )
     async def unregister_self() -> str:
         try:
             _gate(core, system_id)
             core.registry.unregister(system_id)
             return json.dumps({"ok": True, "system": system_id, "message": "removed from the switchboard"}, ensure_ascii=False)
-        except EveCallError as e:
+        except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     return server

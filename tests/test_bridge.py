@@ -1,4 +1,4 @@
-"""Harness abstraction tests: bridge protocol, adapter parity through the switchboard, eve_bridge.py E2E."""
+"""Harness abstraction tests: bridge protocol, adapter parity through the switchboard, sphere_bridge.py E2E."""
 from __future__ import annotations
 
 import asyncio
@@ -14,13 +14,13 @@ import httpx
 
 from tests.helpers import call_json, mcp_session, register
 
-BRIDGE_SCRIPT = Path(__file__).resolve().parents[1] / "bridge" / "eve_bridge.py"
+BRIDGE_SCRIPT = Path(__file__).resolve().parents[1] / "bridge" / "sphere_bridge.py"
 
 
 def _load_bridge_module():
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("eve_bridge_mod", BRIDGE_SCRIPT)
+    spec = importlib.util.spec_from_file_location("sphere_bridge_mod", BRIDGE_SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -41,7 +41,7 @@ def bridge_payload(**kw):
 
 
 class FakeBridge:
-    """Simulates eve_bridge.py over HTTP: long-polls the inbox and answers via a scripted handler."""
+    """Simulates sphere_bridge.py over HTTP: long-polls the inbox and answers via a scripted handler."""
 
     def __init__(self, base: str, system: str, handler):
         self.base = base
@@ -116,30 +116,30 @@ async def test_bridge_line_roundtrip_and_telemetry(env):
     bridge.start()
     try:
         async with mcp_session(env["mcp"]("mainframe")) as s:
-            r1 = await call_json(s, "ask_eve", system="codexbox", message="hello bridge")
+            r1 = await call_json(s, "ask_agent", system="codexbox", message="hello bridge")
             assert r1["ok"] is True and r1["state"] == "answered"
             assert r1["reply"] == "codex says: hello bridge"
             assert r1["latency_ms"] is not None and r1["latency_ms"] >= 100
 
-            r2 = await call_json(s, "ask_eve", system="codexbox", message="follow-up question")
+            r2 = await call_json(s, "ask_agent", system="codexbox", message="follow-up question")
             assert r2["ok"] is True and r2["state"] == "answered"
             assert r2["reply"] == "codex says: follow-up question"
 
             # failing turn surfaces as turn_failed with the harness's error text
-            r3 = await call_json(s, "ask_eve", system="codexbox", message="please fail now")
+            r3 = await call_json(s, "ask_agent", system="codexbox", message="please fail now")
             assert r3["ok"] is False and r3["error"] == "turn_failed"
             assert "boom from the harness" in r3["detail"]
 
-            le = await call_json(s, "list_eves")
-            eves = {e["system"]: e for e in le["eves"]}
-            assert eves["codexbox"]["harness"] == "bridge:codex"
-            assert eves["codexbox"]["online"] is True
+            le = await call_json(s, "list_agents")
+            agents = {e["system"]: e for e in le["agents"]}
+            assert agents["codexbox"]["harness"] == "bridge:codex"
+            assert agents["codexbox"]["online"] is True
 
-        # both messages landed in the same bridge session, with the Eve header
+        # both messages landed in the same bridge session, with the agent header
         assert len(bridge.received) == 3
         assert bridge.received[0]["session_id"] == bridge.received[1]["session_id"]
-        assert bridge.received[0]["text"].startswith("[Eve@mainframe → you]")
-        assert bridge.received[0]["metadata"]["eve_call"]["from"] == "mainframe"
+        assert bridge.received[0]["text"].startswith("[line@mainframe → you]")
+        assert bridge.received[0]["metadata"]["mother_sphere"]["from"] == "mainframe"
 
         async with httpx.AsyncClient(base_url=env["base"]) as hc:
             st = (await hc.get("/api/stats")).json()["stats"]
@@ -179,7 +179,7 @@ async def test_bridge_presence_heartbeat_and_offline_failure(env):
         # while offline, delivery fails cleanly with peer_offline (no hang)
         core.registry.bridge_hub.get("codexbox").last_seen = time.monotonic() - 120.0
         async with mcp_session(env["mcp"]("mainframe")) as s:
-            r = await call_json(s, "ask_eve", system="codexbox", message="anyone home?", timeout_s=5)
+            r = await call_json(s, "ask_agent", system="codexbox", message="anyone home?", timeout_s=5)
             assert r["ok"] is False and r["error"] == "peer_offline"
         m = core.store.get_message(r["message_id"])
         assert m["state"] == "failed" and m["error_code"] == "peer_offline"
@@ -242,7 +242,7 @@ async def test_bridge_registration_guards_and_model_selection(env):
         bridge.start()
         try:
             async with mcp_session(env["mcp"]("mainframe")) as s:
-                r = await call_json(s, "ask_eve", system="codexbox", message="which model?")
+                r = await call_json(s, "ask_agent", system="codexbox", message="which model?")
                 assert r["ok"] and r["state"] == "answered"
                 assert r["reply"] == "model=codex/gpt-5.4"
             assert bridge.line_models[-1] == "codex/gpt-5.4"
@@ -259,7 +259,7 @@ async def test_bridge_registration_guards_and_model_selection(env):
 
 
 def test_bridge_script_profiles_argv_and_codex_parser(tmp_path):
-    """Unit-level checks of bridge/eve_bridge.py: Codex JSONL parsing, argv builders, transcript."""
+    """Unit-level checks of bridge/sphere_bridge.py: Codex JSONL parsing, argv builders, transcript."""
     mod = _load_bridge_module()
 
     out = mod.parse_codex_jsonl("\n".join([
@@ -302,8 +302,8 @@ def test_bridge_script_profiles_argv_and_codex_parser(tmp_path):
     assert "peer: earlier q" in prompt and "you: earlier a" in prompt and prompt.endswith("new message")
 
 
-async def test_eve_bridge_program_custom_harness_end_to_end(env, tmp_path):
-    """The real bridge/eve_bridge.py process: register → long-poll → run custom command → reply."""
+async def test_sphere_bridge_program_custom_harness_end_to_end(env, tmp_path):
+    """The real bridge/sphere_bridge.py process: register → long-poll → run custom command → reply."""
     await register(env, "mainframe", "mainframe")
     echo_code = (
         "import sys; p = sys.argv[1]; lines = [l for l in p.splitlines() if l.strip()]; "
@@ -351,12 +351,12 @@ async def test_eve_bridge_program_custom_harness_end_to_end(env, tmp_path):
             assert models["ok"] and [m["ref"] for m in models["models"]] == ["custom/echo-1"]
 
         async with mcp_session(env["mcp"]("mainframe")) as s:
-            r1 = await call_json(s, "ask_eve", system="bridgebox", message="ping one")
+            r1 = await call_json(s, "ask_agent", system="bridgebox", message="ping one")
             assert r1["ok"] is True and r1["state"] == "answered", r1
             assert "ECHO[ping one]" in r1["reply"]
             n1 = int(re.search(r"len=(\d+)", r1["reply"]).group(1))
 
-            r2 = await call_json(s, "ask_eve", system="bridgebox", message="ping two")
+            r2 = await call_json(s, "ask_agent", system="bridgebox", message="ping two")
             assert r2["ok"] is True and r2["state"] == "answered", r2
             assert "ECHO[ping two]" in r2["reply"]
             n2 = int(re.search(r"len=(\d+)", r2["reply"]).group(1))
@@ -385,17 +385,17 @@ def test_bridge_script_service_plans_and_dry_run(tmp_path, capsys):
     """service_plan() for linux/darwin/windows + --install/--uninstall --dry-run change nothing."""
     mod = _load_bridge_module()
     state_dir = str(tmp_path / "state")
-    cmd = ["/usr/bin/python3", "/home/x/.local/share/eve-bridge/eve_bridge.py",
-           "--config", "/home/x/.config/eve-bridge/tbox.config.json"]
+    cmd = ["/usr/bin/python3", "/home/x/.local/share/sphere-bridge/sphere_bridge.py",
+           "--config", "/home/x/.config/sphere-bridge/tbox.config.json"]
 
     linux = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir,
                              platform="linux", has_systemctl=True)
-    assert linux["kind"] == "systemd-user" and linux["name"] == "eve-bridge-tbox"
+    assert linux["kind"] == "systemd-user" and linux["name"] == "sphere-bridge-tbox"
     unit_path, unit = next(iter(linux["files"].items()))
-    assert unit_path.endswith("eve-bridge-tbox.service")
-    assert "ExecStart=" in unit and "eve_bridge.py" in unit and "Restart=always" in unit
-    assert linux["start_commands"][-1][-1] == "eve-bridge-tbox.service"
-    assert "journalctl --user -u eve-bridge-tbox" in linux["log_hint"]
+    assert unit_path.endswith("sphere-bridge-tbox.service")
+    assert "ExecStart=" in unit and "sphere_bridge.py" in unit and "Restart=always" in unit
+    assert linux["start_commands"][-1][-1] == "sphere-bridge-tbox.service"
+    assert "journalctl --user -u sphere-bridge-tbox" in linux["log_hint"]
 
     det = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir,
                            platform="linux", has_systemctl=False)
@@ -404,21 +404,21 @@ def test_bridge_script_service_plans_and_dry_run(tmp_path, capsys):
     mac = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir, platform="darwin")
     assert mac["kind"] == "launchd"
     plist_path, plist = next(iter(mac["files"].items()))
-    assert plist_path.endswith("com.eve-bridge-tbox.plist")
+    assert plist_path.endswith("com.sphere-bridge-tbox.plist")
     assert "<string>/usr/bin/python3</string>" in plist and "RunAtLoad" in plist
     assert mac["start_commands"][0][:2] == ["launchctl", "load"]
 
     win = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir, platform="windows")
     assert win["kind"] == "windows-run-key"
     assert win["registry"]["key"] == r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
-    assert win["registry"]["value"] == "eve-bridge-tbox" and "eve_bridge.py" in win["registry"]["data"]
+    assert win["registry"]["value"] == "sphere-bridge-tbox" and "sphere_bridge.py" in win["registry"]["data"]
     assert win["detach"] == cmd
 
     rc = mod.main(["--install", "--dry-run", "--system", "drybox", "--harness", "antigravity",
                    "--cwd", str(tmp_path), "--state-dir", state_dir, "--sphere", "http://127.0.0.1:9"])
     out = capsys.readouterr().out
     assert rc == 0 and "dry-run: nothing changed" in out
-    assert "drybox (antigravity)" in out and "eve-bridge-drybox" in out
+    assert "drybox (antigravity)" in out and "sphere-bridge-drybox" in out
     assert not (tmp_path / "state").exists()
 
     rc2 = mod.main(["--uninstall", "--dry-run", "--system", "drybox",
@@ -434,7 +434,7 @@ async def test_hello_bridge_onboarding_pages(env):
         assert r.status_code == 200
         text = r.text
         assert "bridge line" in text and "`myline-agy`" in text
-        assert "eve_bridge.py --install" in text and "--harness antigravity" in text
+        assert "sphere_bridge.py --install" in text and "--harness antigravity" in text
         assert "agy -p" in text and "bridge:antigravity" in text
         assert env["base"] in text
 
@@ -450,12 +450,12 @@ async def test_hello_bridge_onboarding_pages(env):
 
         generic = await hc.get("/hello/myline-agy")
         assert "register_self" in generic.text and "?harness=antigravity" in generic.text
-        assert "eve_bridge.py --install" in generic.text
+        assert "sphere_bridge.py --install" in generic.text
         assert "Not an OpenCode agent" in generic.text
 
 
-async def test_eve_bridge_program_config_file_mode_end_to_end(env, tmp_path):
-    """The installed-service shape: eve_bridge.py --config <file> with no other line flags."""
+async def test_sphere_bridge_program_config_file_mode_end_to_end(env, tmp_path):
+    """The installed-service shape: sphere_bridge.py --config <file> with no other line flags."""
     await register(env, "mainframe", "mainframe")
     state = tmp_path / "cfg-state"
     echo_code = "import sys; print('CFG-ECHO ' + sys.argv[1])"
@@ -503,7 +503,7 @@ async def test_eve_bridge_program_config_file_mode_end_to_end(env, tmp_path):
         assert (state / "cfgbox.pid").exists()
 
         async with mcp_session(env["mcp"]("mainframe")) as s:
-            r = await call_json(s, "ask_eve", system="cfgbox", message="from config", timeout_s=30)
+            r = await call_json(s, "ask_agent", system="cfgbox", message="from config", timeout_s=30)
             assert r["ok"] is True and r["state"] == "answered", r
             assert r["reply"].startswith("CFG-ECHO ")
             assert "from config" in r["reply"]
@@ -595,7 +595,7 @@ async def test_inbox_item_not_swallowed_by_dead_poll(env):
     bridge.start()
     try:
         async with mcp_session(env["mcp"]("mainframe")) as s:
-            r = await call_json(s, "ask_eve", system="codexbox", message="not lost", timeout_s=12)
+            r = await call_json(s, "ask_agent", system="codexbox", message="not lost", timeout_s=12)
             assert r["ok"] is True and r["state"] == "answered", r
             assert r["reply"] == "survived: not lost"
     finally:

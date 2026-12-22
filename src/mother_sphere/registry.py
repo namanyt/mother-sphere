@@ -1,4 +1,4 @@
-"""Registry: the directory of systems (Eves) + presence + per-system harness adapters."""
+"""Registry: the directory of systems (agents) + presence + per-system harness adapters."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from .errors import EveCallError
+from .errors import SphereError
 from .harnesses import (
     BridgeAdapter,
     BridgeHub,
@@ -87,14 +87,14 @@ class Registry:
         """Register (or update) an OpenCode-backed line; validated live against its /api/info."""
         sid = (system_id or "").strip().lower()
         if not SYSTEM_ID_RE.match(sid):
-            raise EveCallError("bad_system_id", "system id must be lowercase letters/digits/dashes (1-32 chars)")
+            raise SphereError("bad_system_id", "system id must be lowercase letters/digits/dashes (1-32 chars)")
         if not (introduction or "").strip():
-            raise EveCallError("bad_introduction", "introduction must not be empty — introduce yourself")
+            raise SphereError("bad_introduction", "introduction must not be empty — introduce yourself")
         url = (opencode_url or "").strip().rstrip("/")
         if not (url.startswith("http://") or url.startswith("https://")):
-            raise EveCallError("bad_url", "opencode_url must be an absolute http(s) URL")
+            raise SphereError("bad_url", "opencode_url must be an absolute http(s) URL")
         if not opencode_password:
-            raise EveCallError("bad_password", "opencode_password must not be empty")
+            raise SphereError("bad_password", "opencode_password must not be empty")
         clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()][:16]
         label = (label or sid).strip() or sid
 
@@ -108,7 +108,7 @@ class Registry:
             latency = int((time.perf_counter() - t0) * 1000)
             try:
                 plan = await probe.usage_limits()
-            except EveCallError:
+            except SphereError:
                 plan = None
         finally:
             await probe.aclose()
@@ -144,12 +144,12 @@ class Registry:
         self, system_id: str, *, introduction: str, label: str | None = None, tags: list[str] | None = None,
         profile: str = "custom", version: str = "", models: object = None, cwd: str = "", hostname: str = "",
     ) -> dict:
-        """Register (or refresh) a bridged line — its `eve_bridge.py` client called in."""
+        """Register (or refresh) a bridged line — its `sphere_bridge.py` client called in."""
         sid = (system_id or "").strip().lower()
         if not SYSTEM_ID_RE.match(sid):
-            raise EveCallError("bad_system_id", "system id must be lowercase letters/digits/dashes (1-32 chars)")
+            raise SphereError("bad_system_id", "system id must be lowercase letters/digits/dashes (1-32 chars)")
         if not (introduction or "").strip():
-            raise EveCallError("bad_introduction", "introduction must not be empty — introduce yourself")
+            raise SphereError("bad_introduction", "introduction must not be empty — introduce yourself")
         prof = (profile or "custom").strip().lower()
         if not BRIDGE_PROFILE_RE.match(prof):
             prof = "custom"
@@ -159,9 +159,9 @@ class Registry:
 
         existing = self.store.get_system(sid)
         if existing and not str(existing.get("harness") or "opencode").startswith("bridge"):
-            raise EveCallError(
+            raise SphereError(
                 "system_exists",
-                f"'{sid}' is already registered as an OpenCode line — pick another id (or unregister that Eve first)",
+                f"'{sid}' is already registered as an OpenCode line — pick another id (or unregister that agent first)",
             )
 
         line = self.bridge_hub.get_or_create(sid)
@@ -203,7 +203,7 @@ class Registry:
 
     def unregister(self, system_id: str) -> None:
         if not self.store.get_system(system_id):
-            raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
+            raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
         self.store.delete_system(system_id)
         self.bridge_hub.remove(system_id)
         self._drop_adapter(system_id)
@@ -211,7 +211,7 @@ class Registry:
 
     def set_status(self, system_id: str, text: str) -> dict:
         if not self.store.get_system(system_id):
-            raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
+            raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
         status = (text or "").strip()[:200]
         self.store.update_system(system_id, status=status)
         self.hub.publish("status", system=system_id, status=status)
@@ -238,9 +238,9 @@ class Registry:
                 version = str(info.get("version") or "")
                 try:
                     plan = await adapter.usage_limits()
-                except EveCallError:
+                except SphereError:
                     plan = None
-            except EveCallError:
+            except SphereError:
                 pass
             changed = bool(s.get("online")) != ok
             upd: dict = dict(

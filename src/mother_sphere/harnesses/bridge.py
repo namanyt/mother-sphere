@@ -1,4 +1,4 @@
-"""Bridge harness adapter: lines whose agent runs as a tiny outbound client (``eve_bridge.py``).
+"""Bridge harness adapter: lines whose agent runs as a tiny outbound client (``sphere_bridge.py``).
 
 CLI harnesses (Codex, Antigravity, …) don't stay resident as a server. The bridge program on that
 machine holds a long-poll to the switchboard: messages are queued for it, it runs the harness CLI,
@@ -14,7 +14,7 @@ import asyncio
 import time
 import uuid
 
-from ..errors import EveCallError
+from ..errors import SphereError
 from ..hub import utcnow
 from .base import HarnessAdapter
 
@@ -164,7 +164,7 @@ class BridgeAdapter(HarnessAdapter):
     # -- presence / plan usage ------------------------------------------------
     async def health(self, timeout: float | None = None) -> dict:
         if not self.line.connected():
-            raise EveCallError("peer_offline", f"{self._label}'s bridge is not connected")
+            raise SphereError("peer_offline", f"{self._label}'s bridge is not connected")
         return {"version": self.line.version or f"bridge:{self.line.profile}", "profile": self.line.profile}
 
     # -- conversation ---------------------------------------------------------
@@ -177,7 +177,7 @@ class BridgeAdapter(HarnessAdapter):
         metadata: dict, delivery: str = "steer",
     ) -> None:
         if not self.line.connected():
-            raise EveCallError(
+            raise SphereError(
                 "peer_offline",
                 f"{self._label} is not reachable — its bridge is not connected to the switchboard",
             )

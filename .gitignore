@@ -14,7 +14,7 @@ data/
 
 # secrets / local config
 .env
-config/eves.json
+config/lines.json
 
 # native rust bridge build output
 bridge/native/target/

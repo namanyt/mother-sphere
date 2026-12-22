@@ -1,8 +1,8 @@
-//! eve-bridge — zero-dependency native Mother Sphere bridge for CLI harnesses.
+//! sphere-bridge — zero-dependency native Mother Sphere bridge for CLI harnesses.
 //!
-//! A single-binary rewrite of `eve_bridge.py` using only the Rust standard library: a tiny HTTP/1.1
+//! A single-binary rewrite of `sphere_bridge.py` using only the Rust standard library: a tiny HTTP/1.1
 //! client over `TcpStream`, a minimal JSON parser/writer, the same protocol and config schema
-//! (`~/.config/eve-bridge/<system>.config.json`), harness presets (codex / antigravity / custom),
+//! (`~/.config/sphere-bridge/<system>.config.json`), harness presets (codex / antigravity / custom),
 //! transcript memory, Codex thread resume, heartbeat thread, pid file and `--install`/`--uninstall`.
 //!
 //! Idle footprint: one sleeping thread + one heartbeat thread + ~2-3 MB RSS, 0% CPU.
@@ -481,7 +481,7 @@ fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, time
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut req = format!(
-        "{method} {}{path} HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nUser-Agent: eve-bridge-rs/{VERSION}\r\nConnection: close\r\n",
+        "{method} {}{path} HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nUser-Agent: sphere-bridge-rs/{VERSION}\r\nConnection: close\r\n",
         url.base, url.host, url.port
     );
     let body_bytes = payload.unwrap_or("");
@@ -548,7 +548,7 @@ fn hostname() -> String {
 }
 
 // =================================================================================================
-// Args / config (same JSON schema as eve_bridge.py --install writes)
+// Args / config (same JSON schema as sphere_bridge.py --install writes)
 // =================================================================================================
 #[derive(Clone, Debug)]
 struct Args {
@@ -580,7 +580,7 @@ struct Args {
 impl Default for Args {
     fn default() -> Self {
         Args {
-            sphere: env::var("EVE_SPHERE_URL").unwrap_or_else(|_| DEFAULT_SPHERE.to_string()),
+            sphere: env::var("SPHERE_URL").unwrap_or_else(|_| DEFAULT_SPHERE.to_string()),
             system: String::new(),
             harness: String::new(),
             introduction: None,
@@ -595,7 +595,7 @@ impl Default for Args {
             command_json: None,
             auto_approve: false,
             extra_args: None,
-            state_dir: home_dir().join(".config").join("eve-bridge").to_string_lossy().to_string(),
+            state_dir: home_dir().join(".config").join("sphere-bridge").to_string_lossy().to_string(),
             history_chars: 6000,
             timeout: 900.0,
             wait: 25.0,
@@ -718,17 +718,17 @@ fn parse_args(raw: &[String]) -> Result<Args, String> {
 
 fn help_text() -> String {
     format!(
-        "eve-bridge {VERSION} (native rust, zero dependencies) - connect a CLI harness to Mother Sphere\n\
+        "sphere-bridge {VERSION} (native rust, zero dependencies) - connect a CLI harness to Mother Sphere\n\
 \n\
 usage:\n\
-  eve-bridge --system ID --harness codex|antigravity|custom [options]\n\
-  eve-bridge --install --system ID --harness ... [options]     install as a per-user service + verify online\n\
-  eve-bridge --uninstall --system ID [--config FILE]          stop, remove the service, unregister\n\
-  eve-bridge --config FILE                                     run using a saved config (flags override it)\n\
+  sphere-bridge --system ID --harness codex|antigravity|custom [options]\n\
+  sphere-bridge --install --system ID --harness ... [options]     install as a per-user service + verify online\n\
+  sphere-bridge --uninstall --system ID [--config FILE]          stop, remove the service, unregister\n\
+  sphere-bridge --config FILE                                     run using a saved config (flags override it)\n\
 \n\
 options:\n\
-  --sphere URL          switchboard base URL (default {DEFAULT_SPHERE}, env EVE_SPHERE_URL)\n\
-  --introduction TEXT   your card in every Eve's list_eves (alias --intro)\n\
+  --sphere URL          switchboard base URL (default {DEFAULT_SPHERE}, env SPHERE_URL)\n\
+  --introduction TEXT   your card in every agent's list_agents (alias --intro)\n\
   --label NAME / --tags a,b\n\
   --cwd DIR             workspace the harness runs in\n\
   --bin PATH            harness binary (default: codex / agy from PATH)\n\
@@ -736,18 +736,18 @@ options:\n\
   --auto-approve        codex: --sandbox workspace-write; antigravity: --dangerously-skip-permissions\n\
   --command-json JSON   custom harness argv template, placeholders {{prompt}} {{model}} (stdin if no {{prompt}})\n\
   --extra-args JSON     extra argv appended to the harness command\n\
-  --state-dir DIR       default ~/.config/eve-bridge\n\
+  --state-dir DIR       default ~/.config/sphere-bridge\n\
   --history-chars N     transcript budget replayed on fresh prompts (default 6000)\n\
   --timeout SEC         per-message harness timeout (default 900)\n\
   --wait SEC            inbox long-poll (default 25)   --heartbeat SEC (default 10)\n\
   --verbose / --version\n\
 \n\
-same protocol and config schema as btidge/eve_bridge.py; {TTL_NOTE}\n"
+same protocol and config schema as btidge/sphere_bridge.py; {TTL_NOTE}\n"
     )
 }
 
 // =================================================================================================
-// State (compatible with eve_bridge.py's <state_dir>/<system>.json)
+// State (compatible with sphere_bridge.py's <state_dir>/<system>.json)
 // =================================================================================================
 #[derive(Clone, Debug, Default)]
 struct Turn {
@@ -987,7 +987,7 @@ impl Bridge {
             .clone()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("Eve on {} - a {} CLI bridge line on this machine.", system, harness));
+            .unwrap_or_else(|| format!("agent on {} - a {} CLI bridge line on this machine.", system, harness));
         let tags: Vec<String> = a.tags.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(16).collect();
         let models: Vec<(String, String)> = a
             .models
@@ -1031,7 +1031,7 @@ impl Bridge {
     }
 
     fn log(&self, msg: &str) {
-        eprintln!("[{}] [eve-bridge:{}] {}", now_hms(), self.system, msg);
+        eprintln!("[{}] [sphere-bridge:{}] {}", now_hms(), self.system, msg);
     }
     fn vlog(&self, msg: &str) {
         if self.a.verbose {
@@ -1199,7 +1199,7 @@ impl Bridge {
         }
         picked.reverse();
         format!(
-            "Earlier turns in this eve-call thread (peer = the other Eve, you = replies from this machine):\n\n{}\n\n---\n\n{}",
+            "Earlier turns in this mother-sphere thread (peer = the other agent, you = replies from this machine):\n\n{}\n\n---\n\n{}",
             picked.join("\n\n"),
             text
         )
@@ -1294,9 +1294,9 @@ impl Bridge {
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..]);
         cmd.current_dir(&self.cwd);
-        cmd.env("EVE_BRIDGE", "1")
-            .env("EVE_SYSTEM", &self.system)
-            .env("EVE_SPHERE_URL", self.url.display());
+        cmd.env("SPHERE_BRIDGE", "1")
+            .env("SPHERE_SYSTEM", &self.system)
+            .env("SPHERE_URL", self.url.display());
         cmd.stdin(if stdin_text.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1426,7 +1426,7 @@ impl Bridge {
         let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let sender = item
             .get("metadata")
-            .and_then(|m| m.get("eve_call"))
+            .and_then(|m| m.get("mother_sphere"))
             .and_then(|e| e.get("from"))
             .and_then(|v| v.as_str())
             .unwrap_or("?")
@@ -1471,7 +1471,7 @@ impl Bridge {
 
     fn run(&mut self) -> i32 {
         self.log(&format!(
-            "eve-bridge {} (native rust) -> {} | system={} harness={} cwd={}{}",
+            "sphere-bridge {} (native rust) -> {} | system={} harness={} cwd={}{}",
             VERSION,
             self.url.display(),
             self.system,
@@ -1611,18 +1611,18 @@ fn default_install_dir() -> PathBuf {
         let base = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home_dir().join("AppData").join("Local"));
-        base.join("eve-bridge")
+        base.join("sphere-bridge")
     } else {
-        home_dir().join(".local").join("share").join("eve-bridge")
+        home_dir().join(".local").join("share").join("sphere-bridge")
     }
 }
 
 fn exe_name() -> &'static str {
-    if cfg!(windows) { "eve-bridge.exe" } else { "eve-bridge" }
+    if cfg!(windows) { "sphere-bridge.exe" } else { "sphere-bridge" }
 }
 
 fn service_name(system: &str) -> String {
-    format!("eve-bridge-{}", system)
+    format!("sphere-bridge-{}", system)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -1823,19 +1823,19 @@ fn looks_like_bridge(pid: u32) -> bool {
             .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
             .output();
         return match out {
-            Ok(o) => String::from_utf8_lossy(&o.stdout).to_lowercase().contains("eve-bridge"),
+            Ok(o) => String::from_utf8_lossy(&o.stdout).to_lowercase().contains("sphere-bridge"),
             Err(_) => false,
         };
     }
     #[cfg(not(windows))]
     {
         if let Ok(cmd) = fs::read(format!("/proc/{}/cmdline", pid)) {
-            if String::from_utf8_lossy(&cmd).contains("eve-bridge") {
+            if String::from_utf8_lossy(&cmd).contains("sphere-bridge") {
                 return true;
             }
         }
         if let Ok(o) = Command::new("ps").args(["-p", &pid.to_string(), "-o", "command="]).output() {
-            return String::from_utf8_lossy(&o.stdout).contains("eve-bridge");
+            return String::from_utf8_lossy(&o.stdout).contains("sphere-bridge");
         }
         false
     }
@@ -1994,7 +1994,7 @@ fn install_line(a: &Args) -> i32 {
             let unit = unit_dir.join(format!("{}.service", name));
             let exec_line = cmd.iter().map(|c| systemd_quote(c)).collect::<Vec<_>>().join(" ");
             let content = format!(
-                "[Unit]\nDescription=Eve bridge line {system} (Mother Sphere)\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart={exec_line}\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+                "[Unit]\nDescription=agent bridge line {system} (Mother Sphere)\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart={exec_line}\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
             );
             if fs::create_dir_all(&unit_dir).is_ok() && fs::write(&unit, content).is_ok() {
                 let (rc1, _) = run_quiet(&["systemctl".into(), "--user".into(), "daemon-reload".into()], 30);
@@ -2156,7 +2156,7 @@ fn real_main() -> i32 {
         return 0;
     }
     if raw.iter().any(|a| a == "--version") {
-        println!("eve-bridge {} (native rust, zero dependencies)", VERSION);
+        println!("sphere-bridge {} (native rust, zero dependencies)", VERSION);
         return 0;
     }
     let args = match parse_args(&raw) {

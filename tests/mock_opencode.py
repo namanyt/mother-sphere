@@ -1,4 +1,4 @@
-"""A tiny in-process mock of the OpenCode V2 HTTP API — only the routes eve-call uses.
+"""A tiny in-process mock of the OpenCode V2 HTTP API — only the routes mother-sphere uses.
 
 Routes mirrored:
   GET  /api/info

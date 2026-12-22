@@ -13,7 +13,7 @@ async def test_dashboard_ui_and_state(env):
     await register(env, "omnibook", "omnibook", intro="Arch laptop")
 
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        r = await call_json(s, "ask_eve", system="omnibook", message="dashboard state check")
+        r = await call_json(s, "ask_agent", system="omnibook", message="dashboard state check")
         assert r["ok"] and r["state"] == "answered"
 
     async with httpx.AsyncClient(base_url=env["base"]) as hc:
@@ -69,7 +69,7 @@ async def test_message_detail_endpoint(env):
     long_reply = "A" * 900
     env["mocks"]["omnibook"]["state"].reply_behavior = lambda s: long_reply
     async with mcp_session(env["mcp"]("mainframe")) as s:
-        r = await call_json(s, "ask_eve", system="omnibook", message=long_msg)
+        r = await call_json(s, "ask_agent", system="omnibook", message=long_msg)
         assert r["ok"] and r["state"] == "answered"
         mid = r["message_id"]
     async with httpx.AsyncClient(base_url=env["base"]) as hc:
@@ -82,6 +82,6 @@ async def test_message_detail_endpoint(env):
         assert m["text"] == long_msg and m["reply"] == long_reply
         assert m["from"] == "mainframe" and m["to"] == "omnibook" and m["state"] == "answered"
         assert m["tokens_in"] == 120 and m["model"] == "mock/mock" and m["latency_ms"] is not None
-        assert m["thread_id"].startswith("evcth_")
-        miss = await hc.get("/api/message/msg_evcdoesnotexist")
+        assert m["thread_id"].startswith("spcth_")
+        miss = await hc.get("/api/message/msg_spcdoesnotexist")
         assert miss.status_code == 404 and miss.json()["error"] == "not_found"
