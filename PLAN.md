@@ -505,6 +505,19 @@ Dockerfile  docker-compose.yml
   0.8–1.35 (1920 view: orbs ≤36 px vs 50 before, labels 18 px vs 28), ring margins rebuilt — the
   1920×1000 deck is no longer cramped. Default camera stays a perfect circle (radius spread 0.00);
   orbit demo: az 1.875 / el 0.54 swings the ring into 3D perspective.
+- **M5.18 — documentation pass** ✅ — public docs rebuilt in the reference-repo style: README
+  rewritten as a deep portal (at-a-glance table, mermaid architecture + sequence + state diagrams,
+  telemetry table, dashboard tour with 6 screenshots, repo map, quickstart, API reference,
+  documents table, honesty & scope); new `docs/` set — [`docs/README.md`](docs/README.md) index,
+  `architecture.md` (design record, lifecycle, state machine, faults, guardrails, data model,
+  events, decisions), `protocol.md` (MCP tools, REST, SSE, bridge protocol, stats schema, error
+  codes), `harnesses.md` (adapter contract, OpenCode + bridge internals, adding a harness),
+  `dashboard.md` (layout, KPI formulas, modal map, 3D canvas camera/layout math, a11y),
+  `onboarding.md`, `deployment.md`, `testing.md`; `fleet-ops.md` kept. New screenshots: orbit
+  view, route modal, statistics modal, model picker. Code docs added across the tree: ~175
+  Python docstrings (store, registry, conversation, app routes, adapters, client, MCP, onboarding,
+  `sphere_bridge.py`), JSDoc blocks across `viz.js` + `app.js`, 81 `///` doc comments in the
+  native Rust bridge (+ fixed a `--help` typo), HTML/CSS header maps.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
