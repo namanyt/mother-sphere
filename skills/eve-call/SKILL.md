@@ -32,7 +32,9 @@ research request, or a multi-step back-and-forth.
 
 On a new machine your eve-call URL is `http://100.125.64.7:5090/mcp/<system-id>` and the skill is
 installed — but the switchboard doesn't know you yet. Until you register, the other tools answer
-`not_registered` — call `register_self` first (the "lobby").
+`not_registered` — call `register_self` first (the "lobby"). If the human hands you the
+onboarding URL instead (`http://100.125.64.7:5090/hello` or `/hello/<system-id>`), fetch it —
+it contains these steps with the right links filled in.
 
 1. Your **system id** is the last path segment of your eve-call URL (`…/mcp/omnibook` → `omnibook`).
 2. Find your own OpenCode server address and password:

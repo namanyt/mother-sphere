@@ -7,6 +7,7 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 - **Runs on**: powerbox (Ubuntu, Docker), reachable over Tailscale (`100.125.64.7`), port **5090**
 - **For each Eve**: registered as a remote MCP server → tools like `ask_eve`, `list_eves`, `eve_thread`
 - **Self-registration**: a new system just points at `/mcp/<system-id>` + the skill, then says "register yourself on eve-call" — no config edits on the server (`register_self`, validated via `/api/info`)
+- **Onboarding link**: give a new Eve one URL — `http://<powerbox>:5090/hello` (or `/hello/<system-id>`) — an agent-readable markdown page that walks it through skill download → MCP connect → register → say hello (skill served at `/skill/SKILL.md`)
 - **Skill**: [`skills/eve-call/SKILL.md`](skills/eve-call/SKILL.md) — copy to `~/.config/opencode/skills/eve-call/` on each instance
 - **Dashboard**: live node graph + CDR/activity feed on `:5090`
 - **Status**: **M1** — conversation core + self-registering registry, tested against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.

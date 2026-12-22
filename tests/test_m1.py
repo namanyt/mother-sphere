@@ -230,3 +230,28 @@ async def test_waiting_guard(env):
         assert back["ok"] is False and back["error"] == "caller_waiting"
         res = await t
         assert res["ok"] and res["state"] == "answered"
+
+
+async def test_hello_onboarding_and_skill(env):
+    await register(env, "mainframe", "mainframe", intro="Windows box")
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        generic = await hc.get("/hello")
+        assert generic.status_code == 200
+        assert "text/markdown" in generic.headers["content-type"]
+        g = generic.text
+        assert "/skill/SKILL.md" in g and "/mcp/<your-system-id>" in g
+        assert "register_self" in g and '"oauth": false' in g and "list_eves" in g
+
+        named = await hc.get("/hello/omnibook")
+        assert named.status_code == 200
+        n = named.text
+        assert "/mcp/omnibook" in n and "Your line id" in n and "`omnibook`" in n
+        assert "mainframe" in n  # already on the switchboard
+
+        bad = await hc.get("/hello/BAD_ID")
+        assert bad.status_code == 400
+
+        sk = await hc.get("/skill/SKILL.md")
+        assert sk.status_code == 200
+        assert sk.text.startswith("---\nname: Eve Call")
+        assert "register_self" in sk.text and "ask_eve" in sk.text

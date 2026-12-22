@@ -5,8 +5,9 @@ import asyncio
 import contextlib
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
 from starlette.types import Receive, Scope, Send
@@ -15,7 +16,8 @@ from .config import Settings, load_seed, load_settings
 from .conversation import Conversation
 from .hub import Hub, utcnow
 from .mcp_servers import build_system_server
-from .registry import Registry
+from .onboarding import render_hello
+from .registry import SYSTEM_ID_RE, Registry
 from .store import Store
 
 VERSION = "0.1.0"
@@ -166,8 +168,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def root():
         return JSONResponse({
             "service": "eve-call", "version": VERSION,
-            "mcp": "/mcp/<system-id>", "note": "Jarvis dashboard lands in M3",
+            "hello": "/hello", "mcp": "/mcp/<system-id>", "note": "Jarvis dashboard lands in M3",
         })
+
+    def _skill_file() -> Path | None:
+        p = Path(settings.skill_path)
+        candidates = [p] if p.is_absolute() else [Path.cwd() / p, Path(__file__).resolve().parents[2] / p]
+        for c in candidates:
+            if c.exists():
+                return c
+        return None
+
+    @app.get("/hello")
+    async def hello(request: Request):
+        base = str(request.base_url)
+        return Response(
+            render_hello(base, None, core.registry.list()),
+            media_type="text/markdown; charset=utf-8",
+        )
+
+    @app.get("/hello/{system_id}")
+    async def hello_for(system_id: str, request: Request):
+        sid = system_id.strip().lower()
+        if not SYSTEM_ID_RE.match(sid):
+            return JSONResponse(
+                {"ok": False, "error": "bad_system_id",
+                 "detail": "system id must be lowercase letters/digits/dashes (max 32), e.g. omnibook"},
+                status_code=400,
+            )
+        base = str(request.base_url)
+        return Response(
+            render_hello(base, sid, core.registry.list()),
+            media_type="text/markdown; charset=utf-8",
+        )
+
+    @app.get("/skill/SKILL.md")
+    async def skill_md():
+        p = _skill_file()
+        if p is None:
+            return JSONResponse(
+                {"ok": False, "error": "skill_missing", "detail": settings.skill_path}, status_code=404,
+            )
+        return Response(p.read_text(encoding="utf-8"), media_type="text/markdown; charset=utf-8")
 
     app.mount("/mcp", dispatcher)
     return app

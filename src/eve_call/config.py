@@ -17,6 +17,7 @@ class Settings:
     default_timeout_s: int = 600
     max_timeout_s: int = 3600
     http_timeout: float = 10.0
+    skill_path: str = "skills/eve-call/SKILL.md"
 
 
 def load_settings() -> Settings:
@@ -32,6 +33,8 @@ def load_settings() -> Settings:
         s.seed_path = env["EVE_CALL_SEED"] or None
     if env.get("EVE_CALL_PRESENCE_INTERVAL"):
         s.presence_interval = float(env["EVE_CALL_PRESENCE_INTERVAL"])
+    if env.get("EVE_CALL_SKILL_PATH"):
+        s.skill_path = env["EVE_CALL_SKILL_PATH"]
     return s
 
 

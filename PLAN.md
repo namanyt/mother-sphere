@@ -1,7 +1,7 @@
 # eve-call — plan
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M1 done** — conversation core + self-registering registry implemented & tested · port **5090** · repo `D:\Dev\eve-call`
+> State: **M1.1** — conversation core + self-registering registry + `/hello` onboarding page, tested · port **5090** · repo `D:\Dev\eve-call`
 
 ## 1. What it is
 
@@ -247,6 +247,12 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 ```
 
 Skill install: copy `skills/eve-call/` → `~/.config/opencode/skills/eve-call/`.
+
+**Onboarding link — `/hello`:** `GET /hello` (or `/hello/<system-id>`) is an agent-readable markdown
+page. Hand a new Eve that URL and it walks itself through: download `GET /skill/SKILL.md` → save to
+`~/.config/opencode/skills/eve-call/SKILL.md` → add the `eve-call` MCP server (`/mcp/<id>`,
+`oauth: false`) → `register_self` → `list_eves` + say hello. The page fills in its own base URL and
+shows who is already on the switchboard.
 
 **New system onboarding (no powerbox edits):** add the MCP server at `/mcp/<system-id>` + install the skill on
 the new machine, then tell its Eve **"register yourself on eve-call"** — it calls `register_self` (introduction
