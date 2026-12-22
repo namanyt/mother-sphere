@@ -3,7 +3,7 @@
 > Brand: **MOTHER SPHERE** — UI title `MOTHER SPHERE — LINK CONTROL`, MCP server name `sphere`. `eve-call` / `eve_call` stay as the project codename, repo and Python package.
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M4 — live on powerbox** (`~/mother-sphere`, docker compose service `mother-sphere`, `:5090`) · MAINFRAME onboarded via `sphere` MCP (skill `sphere` + `mcp.servers.sphere`) · OmniBook pending · 19 tests green · repo `D:\Dev\eve-call`
+> State: **M4 live — both Eves online** (`~/mother-sphere` on powerbox, docker compose service `mother-sphere`, `:5090`) · MAINFRAME + OmniBook onboarded via `sphere` MCP · first real `ask_eve` round-trip done (10.8 s, opencode-go/hy4-flash) · 19 tests green · repo `D:\Dev\eve-call`
 
 ## 1. What it is
 
@@ -303,11 +303,13 @@ Dockerfile  docker-compose.yml
   fetched on register + presence (`systems.plan`, `plan_at`) → `/api/state`, `/api/stats.plans`; CDR CSV gains
   token/cost/model columns; dashboard footer `TOKENS` + `SPEND`, line usage `TOK … · $…` and
   `GO · roll · wk · mo` meters (red if limited). 19 tests green.
-- **M4 — deploy** 🔄 — Dockerfile/compose (+ static in wheel), pushed to powerbox `~/mother-sphere`, container
-  `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME onboarded (skill in
-  `~/.config/opencode/skills/sphere/`, `mcp.servers.sphere` → `http://100.125.64.7:5090/mcp/mainframe` with
-  `oauth:false`, registered + status; real GO plan meters flowing: workspace Personal). **Pending: OmniBook
-  onboarding via `/hello/omnibook` (no SSH to it) + first real `ask_eve` round-trip.**
+- **M4 — deploy** ✅ — Dockerfile/compose (+ static in wheel) → powerbox `~/mother-sphere`, container
+  `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME + OmniBook both onboarded via `sphere` MCP
+  (`mcp.servers.sphere` + skill; real GO plan meters: workspace Personal, roll 5% / wk 11% / mo 41%).
+  First real `ask_eve` round-trip: MAINFRAME → OmniBook answered in 10.8 s on `opencode-go/hy4-flash`
+  (20,487 in / 87 out, cache read 21,504, cost $0 on GO). **Fix found during onboarding:** OpenCode requires
+  message ids to start with `msg_` → switchboard ids changed to `msg_evc…` / notices `msg_evn…` (`046428e`);
+  the two failed greeting attempts from the bug remain in CDR (`peer_request`).
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, tokens, replay.
 
 ## 13. Open decisions
