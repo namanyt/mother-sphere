@@ -9,4 +9,12 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 - **Self-registration**: a new system just points at `/mcp/<system-id>` + the skill, then says "register yourself on eve-call" — no config edits on the server (`register_self`, validated via `/api/info`)
 - **Skill**: [`skills/eve-call/SKILL.md`](skills/eve-call/SKILL.md) — copy to `~/.config/opencode/skills/eve-call/` on each instance
 - **Dashboard**: live node graph + CDR/activity feed on `:5090`
-- **Status**: **M0.9** — plan + scaffold + skill draft. See [PLAN.md](PLAN.md) for architecture, fault handling and open decisions.
+- **Status**: **M1** — conversation core + self-registering registry, tested against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.
+
+## Dev
+
+```bash
+python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # Windows (or .venv/bin/pip)
+pytest                                # 7 mock-OpenCode tests (registration, round-trip, faults)
+python -m eve_call                    # run the switchboard (env: EVE_CALL_PORT=5090, EVE_CALL_DB, EVE_CALL_SEED)
+```

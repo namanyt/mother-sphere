@@ -1,0 +1,107 @@
+"""Async client for one peer's OpenCode V2 HTTP API (Basic auth, fault mapping, retries)."""
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+
+from .errors import EveCallError
+
+
+class OpenCodeClient:
+    def __init__(self, base_url: str, password: str, *, system_id: str = "", timeout: float = 10.0):
+        self.system_id = system_id
+        self.base_url = base_url.rstrip("/")
+        self._password = password
+        self._timeout = timeout
+        self._client = httpx.AsyncClient(
+            base_url=self.base_url,
+            auth=("opencode", password),
+            timeout=timeout,
+        )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    def _sys(self) -> str:
+        return f"Eve@{self.system_id}" if self.system_id else "peer"
+
+    async def _request(
+        self, method: str, path: str, *, retries: int = 2, timeout: float | None = None,
+        ok_codes: tuple[int, ...] = (200, 201, 204), **kw,
+    ) -> httpx.Response:
+        last_exc: EveCallError | None = None
+        for attempt in range(retries + 1):
+            try:
+                resp = await self._client.request(method, path, timeout=timeout or self._timeout, **kw)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last_exc = EveCallError("peer_offline", f"{self._sys()} unreachable at {self.base_url} ({e.__class__.__name__})")
+            except httpx.TimeoutException as e:
+                last_exc = EveCallError("timeout", f"{self._sys()} timed out ({e.__class__.__name__})")
+            except httpx.TransportError as e:
+                last_exc = EveCallError("peer_offline", f"{self._sys()} transport error ({e.__class__.__name__})")
+            else:
+                if resp.status_code in ok_codes:
+                    return resp
+                if resp.status_code in (401, 403):
+                    raise EveCallError("peer_auth", f"{self._sys()} rejected the credentials (HTTP {resp.status_code})")
+                if resp.status_code == 404:
+                    if path.startswith("/api/session/"):
+                        raise EveCallError("session_missing", f"{self._sys()} returned 404 for {path}")
+                    raise EveCallError("peer_http", f"{self._sys()} returned 404 for {path}")
+                if resp.status_code in (400, 409, 422):
+                    raise EveCallError("peer_request", f"{self._sys()} rejected the request (HTTP {resp.status_code}): {resp.text[:200]}")
+                last_exc = EveCallError("peer_http", f"{self._sys()} HTTP {resp.status_code}: {resp.text[:200]}")
+                if resp.status_code < 500:
+                    raise last_exc
+            if attempt < retries:
+                await asyncio.sleep(0.4 * (attempt + 1))
+        assert last_exc is not None
+        raise last_exc
+
+    # -- API ---------------------------------------------------------------
+    async def info(self, timeout: float = 5.0) -> dict:
+        """GET /api/info — server identity/health."""
+        r = await self._request("GET", "/api/info", retries=0, timeout=timeout)
+        return r.json()
+
+    async def create_session(self, title: str, metadata: dict | None = None) -> dict:
+        """POST /api/session — returns the Session.Info dict (with 'id')."""
+        r = await self._request("POST", "/api/session", json={"title": title, "metadata": metadata or {}})
+        return r.json()["data"]
+
+    async def synthetic(
+        self, session_id: str, *, message_id: str, text: str, description: str,
+        metadata: dict, delivery: str = "steer", resume: bool = True,
+    ) -> dict:
+        """POST /api/session/{id}/synthetic — deliver a notification-like message that wakes the agent."""
+        r = await self._request(
+            "POST", f"/api/session/{session_id}/synthetic",
+            json={
+                "id": message_id, "text": text, "description": description,
+                "metadata": metadata, "delivery": delivery, "resume": resume,
+            },
+        )
+        return r.json().get("data", {})
+
+    async def wait(self, session_id: str, timeout: float = 15.0) -> bool:
+        """POST /api/experimental/session/{id}/wait. True = idle; False = client timed out."""
+        try:
+            await self._request(
+                "POST", f"/api/experimental/session/{session_id}/wait",
+                retries=0, timeout=timeout, ok_codes=(200, 204),
+            )
+            return True
+        except EveCallError as e:
+            if e.code == "timeout":
+                return False
+            raise
+
+    async def messages(self, session_id: str, *, limit: int = 50, order: str = "desc") -> list[dict]:
+        """GET /api/session/{id}/message — list messages (newest first by default)."""
+        r = await self._request(
+            "GET", f"/api/session/{session_id}/message",
+            params={"order": order, "limit": limit}, retries=1,
+        )
+        data = r.json().get("data", [])
+        return data if isinstance(data, list) else []

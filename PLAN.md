@@ -1,7 +1,7 @@
 # eve-call — plan
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M0.9** (plan) · port **5090** · repo `D:\Dev\eve-call`
+> State: **M1 done** — conversation core + self-registering registry implemented & tested · port **5090** · repo `D:\Dev\eve-call`
 
 ## 1. What it is
 
@@ -63,7 +63,8 @@ truth; `config/eves.json` is only an optional first-boot seed.
 1. In its `opencode.jsonc`: add `eve-call` as remote MCP with URL `http://100.125.64.7:5090/mcp/<system-id>`
    (its line id, e.g. `/mcp/omnibook`) and install the skill.
 2. Tell its Eve: **"register yourself on eve-call"**.
-3. Eve calls `register_self(...)` — the only tool available on an unregistered line ("lobby"):
+3. Eve calls `register_self(...)` — the only tool that works on an unregistered line (the "lobby";
+   the other tools answer `not_registered` until then):
 
 | field | notes |
 |---|---|
@@ -269,11 +270,12 @@ Dockerfile  docker-compose.yml
 - **M0.5–0.6 — meta-harness + one-Eve-per-system rule** ✅ `da866cf`, `3c7ea8e`
 - **M0.7 — colleague-style interaction model** ✅ `7362541`
 - **M0.8 — switchboard duties + fault/correlation design** ✅ (this revision)
-- **M1 — conversation core + registry**: registry (`systems` table, seed from config, lobby endpoint for
-  unregistered lines, `register_self` validated via `/api/info`), presence, OpenCode client (thread session →
-  synthetic delivery → wait/correlate → reply), thread/message/CDR store, `ask_eve` + `list_eves` +
-  `eve_thread`; **error taxonomy + retries + session-missing recovery**; mock OpenCode servers; smoke tests:
-  self-registration, round-trip, clarifying-question turn, steer mid-turn.
+- **M1 — conversation core + registry** ✅ — implemented in `src/eve_call/` (FastAPI + one `MCPServer` per
+  system line behind a `/mcp/<system-id>` dispatcher; SQLite registry + CDR; OpenCode client with retries +
+  idempotent ids; `register_self` validated via `/api/info`; tools gated until registered = the lobby;
+  presence loop). 7 tests green against mock OpenCode peers: registration errors (auth/offline), directory,
+  round-trip, clarifying-question multi-turn, steer mid-turn, timeout→awaiting, caller-waiting guard,
+  session-missing recovery, 503 retry.
 - **M2 — async + full tools**: `wait=false` + callback notification into caller session (`_meta.sessionID`),
   `eve_inbox`, `set_status`, guardrails (waiting-caller refusal, depth, burst fuse).
 - **M3 — dashboard**: `/api/state`, SSE `/api/events`, Jarvis UI.

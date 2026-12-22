@@ -1,20 +1,19 @@
 {
-  "listen": { "host": "0.0.0.0", "port": 5090 },
   "systems": [
     {
       "id": "mainframe",
       "label": "MAINFRAME",
-      "url": "http://100.64.69.63:28894",
+      "opencode_url": "http://100.64.69.63:28894",
       "password_env": "EVE_MAINFRAME_PASSWORD",
-      "description": "ASUS TUF F15 (Windows 11): games, DAW/music production, big files on D:, Eve's home. 32 GB RAM, RTX 3050 Ti.",
+      "introduction": "ASUS TUF F15 (Windows 11): games, DAW/music production, big files on D:, Eve's home. 32 GB RAM, RTX 3050 Ti.",
       "tags": ["windows", "gpu", "games", "daw", "storage"]
     },
     {
       "id": "omnibook",
       "label": "OmniBook",
-      "url": "http://100.87.100.38:49374",
+      "opencode_url": "http://100.87.100.38:49374",
       "password_env": "EVE_OMNIBOOK_PASSWORD",
-      "description": "HP OmniBook (Arch Linux): daily driver, portable dev, 32 GB shared memory, Arc 140V.",
+      "introduction": "HP OmniBook (Arch Linux): daily driver, portable dev, 32 GB shared memory, Arc 140V.",
       "tags": ["linux", "arch", "daily-driver"]
     }
   ]

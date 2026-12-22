@@ -26,13 +26,13 @@ research request, or a multi-step back-and-forth.
 | `eve_thread` | Read the recent conversation with a system (they remember earlier messages too) |
 | `eve_inbox` | Replies/messages that arrived for you asynchronously |
 | `set_status` | Set your status line shown on the dashboard |
-| `register_self` | *(lobby only, before you're registered)* introduce yourself & join the registry |
+| `register_self` | *(lobby)* introduce yourself & join the registry — works before you're registered; call again to update |
 
 ## First time on a new system — register yourself
 
 On a new machine your eve-call URL is `http://100.125.64.7:5090/mcp/<system-id>` and the skill is
-installed — but the switchboard doesn't know you yet. Until you register, the only eve-call tool
-you'll see is `register_self` (the "lobby").
+installed — but the switchboard doesn't know you yet. Until you register, the other tools answer
+`not_registered` — call `register_self` first (the "lobby").
 
 1. Your **system id** is the last path segment of your eve-call URL (`…/mcp/omnibook` → `omnibook`).
 2. Find your own OpenCode server address and password:
