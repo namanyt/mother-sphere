@@ -372,6 +372,18 @@ Dockerfile  docker-compose.yml
   (name + replies, full tokens/spend in tooltip, 116→90 px); graph labels scale down at 5+ nodes.
   At 1296×886: graph 357 px (was squeezed), 7 routes fit in 211 px without clipping, cards 598 px
   viewport. Verified 1440 / 1296 / 1000 / 700: no horizontal overflow.
+- **M5.3 — canvas switchboard visualiser (`static/viz.js`)** ✅ — replaced the static SVG graph
+  with a HiDPI 2D-canvas engine (`SphereViz`): nodes on an elliptical ring with breathing halos,
+  rotating tick rings + inner activity arc; all-pairs links as bowed quadratic bezier edges whose
+  width and flowing-dash speed scale with call volume; `N calls` badges placed along the curve with
+  clearance-based collision avoidance (red dot when the route has failures); travelled comet
+  packets for live SSE events (call cyan, reply green, fault red) with trails + arrival ripples;
+  hover hit-testing (nodes/edges) with dimming of non-related elements and rich HTML tooltips
+  (node: online/latency/harness/status/model/sent-recv-answered/avg/tokens/spend + "click to pick
+  model"; edge: calls/answered/failed/avg/ASR); click a node → model picker; legend + help line;
+  ResizeObserver + devicePixelRatio scaling, rAF loop paused when tab hidden, static render under
+  prefers-reduced-motion; enough spacing for ≥8 routes labels; verified live at 1296 (4 lines / 7
+  routes, tooltips, packets) and resizes at 1000 / 700 with no overflow.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
