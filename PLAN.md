@@ -463,6 +463,13 @@ Dockerfile  docker-compose.yml
   token breakdown, Routes/Lines/Models tables, 24 h traffic). Message rows inside modals navigate
   to the message modal; Esc/backdrop/✕ close. Test: `test_message_detail_endpoint` (full 450/900
   chars survive vs 300-char snapshot; 404 unknown). Total 34 tests.
+- **M5.12 — git-push deploys (powerbox deploys herself)** ✅ — retired the hand-rolled tar+scp+ssh
+  flow: powerbox hosts a bare repo `~/mother-sphere.git` whose `post-receive` hook checks out
+  `~/mother-sphere` (work-tree; untracked `data/` untouched via .gitignore), runs `docker compose
+  up -d --build`, waits 2 s and prints `/healthz` back through the push output. Deploying is now
+  `git push powerbox main` (local remote `powerbox` = `sera@192.168.29.5:mother-sphere.git` with
+  `core.sshCommand` using the id_25519 key); anything else is a sphere ask to powerbox-agy, who
+  lives on the box.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 

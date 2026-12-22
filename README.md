@@ -37,10 +37,15 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 ## Deploy (powerbox)
 
 ```bash
-# from the repo (or scp the tree / tarball to ~/mother-sphere on powerbox)
-cd ~/mother-sphere && docker compose up -d --build
-# live at http://100.125.64.7:5090  (dashboard /, MCP /mcp/<system-id>, onboarding /hello/<system-id>, bridge /bridge/eve_bridge.py)
+git push powerbox main
 ```
+
+Powerbox hosts a bare repo (`~/mother-sphere.git`) whose `post-receive` hook checks out
+`~/mother-sphere` (untracked `data/` stays untouched), runs `docker compose up -d --build`, waits
+and prints `/healthz` back through the push output — the box deploys herself. Live at
+`http://100.125.64.7:5090` (dashboard `/`, MCP `/mcp/<system-id>`, onboarding `/hello/<system-id>`,
+bridge `/bridge/eve_bridge.py`). The local repo's `powerbox` remote uses `core.sshCommand` with
+the `id_25519` key. From powerbox itself: `cd ~/mother-sphere && docker compose up -d --build`.
 
 ## Dev
 
