@@ -138,7 +138,14 @@ set -e
 unset GIT_INDEX_FILE
 git --git-dir="$HOME/mother-sphere.git" --work-tree="$HOME/mother-sphere" checkout -f main
 cd "$HOME/mother-sphere"
-docker compose up -d --build 2>&1 | tail -2
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+if ! docker compose up -d --build >"$log" 2>&1; then
+  echo "[deploy] FAILED — last build lines:"
+  tail -40 "$log"
+  exit 1
+fi
+tail -2 "$log"
 sleep 2
 echo "[deploy] $(curl -s --max-time 5 http://127.0.0.1:5090/healthz)"
 HOOK
@@ -163,8 +170,10 @@ the push output, e.g.
 
 Notes:
 
-- The `git push` output is the deploy receipt — if the healthz line is missing or `ok` is false,
-  the deploy failed; check `docker logs mother-sphere`.
+- The `git push` output is the deploy receipt — a failed build prints `[deploy] FAILED` with the
+  build tail and makes the push exit non-zero. Don't pipe the build through `| tail -2` in the
+  hook: POSIX `sh` takes `tail`'s exit status, so a failed build would still print the old
+  container's healthz as "ok". If in doubt, check `/api/state.started_at` before/after the push.
 - A rebuild restarts the process. In-flight messages are swept to `failed`/`interrupted`; bridge
   lines reconnect within a few seconds and the 45 s presence grace keeps the dashboard event feed
   clean (no false "went offline" rows).

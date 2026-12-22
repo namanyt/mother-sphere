@@ -537,7 +537,10 @@ Dockerfile  docker-compose.yml
   and a `GET <switchboard>/api/files/<id>` URL per file — so any receiver can download it with its
   own shell tools. Base URL: `MOTHER_SPHERE_PUBLIC_URL` (new env/settings field) or the host of the
   sender's MCP request; the last request base is kept for notifications. SKILL + docs updated.
-  Tests: 44 (manifest in delivered prompt text, notification text, URL precedence).
+  Tests: 44 (manifest in delivered prompt text, notification text, URL precedence). Also hardened
+  the powerbox `post-receive` deploy hook (build output to a temp log; a failed build now fails
+  the push instead of `| tail -2` masking it and printing the old container's healthz), and added
+  `tzdata` as a Windows-only dependency so the timezone tests pass on Windows too.
 - **Backlog**: named threads, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 

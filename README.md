@@ -562,7 +562,14 @@ set -e
 unset GIT_INDEX_FILE
 git --git-dir="$HOME/mother-sphere.git" --work-tree="$HOME/mother-sphere" checkout -f main
 cd "$HOME/mother-sphere"
-docker compose up -d --build 2>&1 | tail -2
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+if ! docker compose up -d --build >"$log" 2>&1; then
+  echo "[deploy] FAILED — last build lines:"
+  tail -40 "$log"
+  exit 1
+fi
+tail -2 "$log"
 sleep 2
 echo "[deploy] $(curl -s --max-time 5 http://127.0.0.1:5090/healthz)"
 HOOK
