@@ -5,20 +5,7 @@ import asyncio
 
 import httpx
 
-from tests.helpers import call_json, mcp_session
-
-
-async def register(env, sid, mock_name=None, *, password=None, intro=None, tags=None, url=None):
-    mock_name = mock_name or sid
-    mock = env["mocks"][mock_name]
-    async with mcp_session(env["mcp"](sid)) as s:
-        return await call_json(
-            s, "register_self",
-            introduction=intro or f"Test Eve on {sid}",
-            opencode_url=url or mock["url"],
-            opencode_password=password if password is not None else mock["state"].password,
-            tags=tags or ["test"],
-        )
+from tests.helpers import call_json, mcp_session, register
 
 
 async def test_health_and_register_directory(env):

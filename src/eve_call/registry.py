@@ -108,6 +108,14 @@ class Registry:
         self.store.delete_system(system_id)
         self.hub.publish("registry.removed", system=system_id)
 
+    def set_status(self, system_id: str, text: str) -> dict:
+        if not self.store.get_system(system_id):
+            raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
+        status = (text or "").strip()[:200]
+        self.store.update_system(system_id, status=status)
+        self.hub.publish("status", system=system_id, status=status)
+        return self.store.get_system(system_id)  # type: ignore[return-value]
+
     # -- presence ----------------------------------------------------------
     async def check_presence(self) -> None:
         for s in self.store.list_systems():

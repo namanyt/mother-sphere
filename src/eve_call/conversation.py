@@ -1,4 +1,4 @@
-"""The switchboard's call logic: threads, delivery, correlation (reply matching), waiting."""
+"""The switchboard's call logic: threads, delivery, correlation (reply matching), waiting, async settle."""
 from __future__ import annotations
 
 import asyncio
@@ -24,14 +24,36 @@ class Conversation:
     def __init__(
         self, store: Store, hub: Hub, registry: Registry, *,
         default_timeout_s: int = 600, max_timeout_s: int = 3600,
+        max_depth: int = 3, burst_window_s: float = 120.0, burst_limit: int = 20,
+        settle_timeout_s: int = 1800, notify_async: bool = True,
     ):
         self.store = store
         self.hub = hub
         self.registry = registry
         self.default_timeout_s = default_timeout_s
         self.max_timeout_s = max_timeout_s
-        # waiter_system -> {target_system, ...}: used to refuse calls back into a waiting Eve
+        self.max_depth = max_depth
+        self.burst_window_s = burst_window_s
+        self.burst_limit = burst_limit
+        self.settle_timeout_s = settle_timeout_s
+        self.notify_async = notify_async
+        # waiter_system -> {target_system, ...}: refuse calls back into an Eve that is waiting on you
         self._waiting: dict[str, set[str]] = {}
+        # pair_key -> [monotonic timestamps] for the burst circuit breaker
+        self._burst: dict[str, list[float]] = {}
+        # message_id -> Task (background settle watchers)
+        self._settlers: dict[str, asyncio.Task] = {}
+
+    async def shutdown(self) -> None:
+        tasks = list(self._settlers.values())
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._settlers.clear()
 
     # -- threads -----------------------------------------------------------
     def ensure_thread(self, sys_one: str, sys_two: str) -> dict:
@@ -69,7 +91,10 @@ class Conversation:
         return sid
 
     # -- delivery ----------------------------------------------------------
-    async def deliver(self, from_sys: str, to_sys: str, text: str, delivery: str = "steer") -> dict:
+    async def deliver(
+        self, from_sys: str, to_sys: str, text: str, delivery: str = "steer", *,
+        depth: int = 0, caller_session: str | None = None,
+    ) -> dict:
         """Deliver a message into the target's thread session. Returns the message record (CDR)."""
         thread = self.ensure_thread(from_sys, to_sys)
         target = self.registry.get(to_sys)
@@ -80,14 +105,16 @@ class Conversation:
         self.store.insert_message({
             "id": msg_id, "thread_id": thread["id"], "from_sys": from_sys, "to_sys": to_sys,
             "text": text, "delivery": delivery, "state": "created", "created_at": now,
+            "depth": depth, "caller_session": caller_session,
         })
         self.hub.publish(
             "message.sent", message_id=msg_id, thread_id=thread["id"],
-            from_sys=from_sys, to_sys=to_sys, preview=text[:120],
+            from_sys=from_sys, to_sys=to_sys, preview=text[:120], depth=depth,
         )
 
         client = self.registry.client_for(target)
-        formatted = f"[Eve@{from_sys} → you]\n{text}"
+        hdr = f"[Eve@{from_sys} → you]" + (f" · depth {depth}/{self.max_depth}" if depth else "")
+        formatted = f"{hdr}\n{text}"
         meta = {"eve_call": {"message_id": msg_id, "thread_id": thread["id"], "from": from_sys, "to": to_sys}}
         sid: str | None = None
         try:
@@ -160,6 +187,13 @@ class Conversation:
             return {"kind": "error", "text": error}
         return {"kind": "none"}
 
+    def _latency_ms(self, msg: dict) -> int:
+        try:
+            delivered = datetime.fromisoformat(msg["delivered_at"])
+        except Exception:
+            delivered = datetime.now(timezone.utc)
+        return int((datetime.now(timezone.utc) - delivered).total_seconds() * 1000)
+
     def _fail(self, mid: str, code: str, text: str) -> dict:
         self.store.update_message(mid, state="failed", error_code=code, error_text=text[:500])
         m = self.store.get_message(mid) or {}
@@ -186,14 +220,9 @@ class Conversation:
             outcome = self._extract_reply(msgs, msg["id"])
             if outcome["kind"] == "reply":
                 text = outcome["text"]
-                answered_at = utcnow()
-                try:
-                    delivered = datetime.fromisoformat(msg["delivered_at"])
-                except Exception:
-                    delivered = datetime.now(timezone.utc)
-                latency = int((datetime.now(timezone.utc) - delivered).total_seconds() * 1000)
+                latency = self._latency_ms(msg)
                 self.store.update_message(
-                    msg["id"], state="answered", answered_at=answered_at,
+                    msg["id"], state="answered", answered_at=utcnow(),
                     latency_ms=latency, reply_text=text,
                 )
                 self.hub.publish(
@@ -218,6 +247,97 @@ class Conversation:
                 pass
             await asyncio.sleep(0.2)
 
+    # -- async settle (replies that arrive after the caller stopped blocking) --------
+    def _ensure_settler(self, msg: dict) -> None:
+        mid = msg["id"]
+        t = self._settlers.get(mid)
+        if t is not None and not t.done():
+            return
+        self._settlers[mid] = asyncio.create_task(self._settle(msg), name=f"settle-{mid}")
+
+    async def _settle(self, msg: dict) -> None:
+        """Background watcher: records the reply when it lands and notifies the caller."""
+        try:
+            mid = msg["id"]
+            sid = msg.get("opencode_session_id")
+            if not sid:
+                return
+            deadline = time.monotonic() + self.settle_timeout_s
+            while time.monotonic() < deadline:
+                system = self.registry.get(msg["to_sys"])
+                if not system:
+                    return
+                client = self.registry.client_for(system)
+                try:
+                    msgs = await client.messages(sid, limit=100, order="desc")
+                except EveCallError as e:
+                    if e.code == "session_missing":
+                        return
+                    await asyncio.sleep(1.0)
+                    continue
+                outcome = self._extract_reply(msgs, mid)
+                if outcome["kind"] == "reply":
+                    text = outcome["text"]
+                    latency = self._latency_ms(msg)
+                    self.store.update_message(
+                        mid, state="answered", answered_at=utcnow(), latency_ms=latency,
+                        reply_text=text, async_reply=1,
+                    )
+                    self.hub.publish(
+                        "message.reply", message_id=mid, from_sys=msg["from_sys"], to_sys=msg["to_sys"],
+                        latency_ms=latency, reply_preview=text[:160], delayed=True,
+                    )
+                    await self._notify_caller(msg, text)
+                    return
+                if outcome["kind"] == "error":
+                    self.store.update_message(mid, async_reply=1)
+                    self._fail(mid, "turn_failed", outcome["text"])
+                    return
+                try:
+                    await client.wait(sid, timeout=min(max(deadline - time.monotonic(), 0.2), 10.0))
+                except EveCallError:
+                    pass
+                await asyncio.sleep(0.3)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # pragma: no cover - last-resort CDR note
+            try:
+                self.store.update_message(msg["id"], error_code="settle_error", error_text=str(e)[:300])
+            except Exception:
+                pass
+
+    async def _notify_caller(self, msg: dict, text: str) -> bool:
+        """Push a late reply into the caller's origin session (synthetic notification)."""
+        if not self.notify_async:
+            return False
+        caller_session = msg.get("caller_session")
+        if not caller_session:
+            return False
+        caller = self.registry.get(msg["from_sys"])
+        if not caller:
+            return False
+        client = self.registry.client_for(caller)
+        snippet = text if len(text) <= 4000 else text[:4000] + " …"
+        note = (
+            f"[eve-call] Eve@{msg['to_sys']} replied to your message "
+            f"\"{(msg['text'] or '')[:100]}\":\n\n{snippet}\n\n"
+            f"(message {msg['id']} — the reply is recorded; continue the thread with ask_eve if needed)"
+        )
+        note_id = "evcnote_" + msg["id"].split("_", 1)[-1]
+        try:
+            await client.synthetic(
+                caller_session, message_id=note_id, text=note,
+                description=f"Eve@{msg['to_sys']} replied",
+                metadata={"eve_call": {"kind": "reply_notify", "message_id": msg["id"]}},
+                delivery="steer", resume=True,
+            )
+        except EveCallError as e:
+            self.hub.publish("notify.failed", message_id=msg["id"], error=e.code)
+            return False
+        self.store.update_message(msg["id"], notified=1)
+        self.hub.publish("notify.sent", message_id=msg["id"], to=msg["from_sys"])
+        return True
+
     # -- caller-facing ask --------------------------------------------------
     def _waiting_add(self, waiter: str, target: str) -> None:
         self._waiting.setdefault(waiter, set()).add(target)
@@ -229,9 +349,38 @@ class Conversation:
             if not s:
                 self._waiting.pop(waiter, None)
 
+    @staticmethod
+    def _pair_key(a: str, b: str) -> str:
+        return "--".join(sorted((a, b)))
+
+    def _burst_check(self, from_sys: str, to_sys: str) -> None:
+        if self.burst_limit <= 0:
+            return
+        now = time.monotonic()
+        key = self._pair_key(from_sys, to_sys)
+        stamps = [t for t in self._burst.setdefault(key, []) if now - t < self.burst_window_s]
+        if len(stamps) >= self.burst_limit:
+            self._burst[key] = stamps
+            raise EveCallError(
+                "burst_limit",
+                f"circuit breaker: {self.burst_limit} messages between {from_sys} and {to_sys} "
+                f"within {int(self.burst_window_s)}s — pause a moment before messaging again",
+            )
+        stamps.append(now)
+        self._burst[key] = stamps
+
+    def _compute_depth(self, caller_session: str | None) -> int:
+        if not caller_session:
+            return 0
+        parent = self.store.find_message_by_session(caller_session)
+        if not parent:
+            return 0
+        return int(parent.get("depth") or 0) + 1
+
     async def ask(
         self, from_sys: str, to_sys: str, message: str, *,
         wait: bool = True, timeout_s: int | None = None, delivery: str = "steer",
+        caller_session: str | None = None,
     ) -> dict:
         if from_sys == to_sys:
             return {"ok": False, "error": "self_message", "detail": "you cannot message yourself over eve-call"}
@@ -246,6 +395,18 @@ class Conversation:
             }
         timeout = max(1, min(int(timeout_s or self.default_timeout_s), self.max_timeout_s))
 
+        try:
+            self._burst_check(from_sys, to_sys)
+        except EveCallError as e:
+            return {"ok": False, "error": e.code, "detail": e.detail}
+
+        depth = self._compute_depth(caller_session)
+        if depth > self.max_depth:
+            return {
+                "ok": False, "error": "depth_limit",
+                "detail": f"delegation depth limit ({self.max_depth}) reached — do the work here instead of delegating further.",
+            }
+
         # guard: don't message an Eve that is currently waiting on your reply
         if from_sys in self._waiting.get(to_sys, set()):
             return {
@@ -253,14 +414,20 @@ class Conversation:
                 "detail": f"Eve@{to_sys} is waiting on your reply right now — answer directly in your turn instead of messaging back.",
             }
 
-        msg = await self.deliver(from_sys, to_sys, message.strip(), delivery)
+        msg = await self.deliver(
+            from_sys, to_sys, message.strip(), delivery, depth=depth, caller_session=caller_session,
+        )
         if msg["state"] == "failed":
             return {
                 "ok": False, "error": msg.get("error_code") or "delivery_failed",
                 "detail": msg.get("error_text") or "", "message_id": msg["id"],
             }
         if not wait:
-            return {"ok": True, "state": "delivered", "system": to_sys, "message_id": msg["id"]}
+            self._ensure_settler(msg)
+            return {
+                "ok": True, "state": "delivered", "system": to_sys, "message_id": msg["id"],
+                "detail": "delivered — the reply will be recorded and sent to you as a notification / in eve_inbox.",
+            }
 
         self._waiting_add(from_sys, to_sys)
         try:
@@ -274,17 +441,18 @@ class Conversation:
                 "reply": out["text"], "latency_ms": out.get("latency_ms"),
             }
         if out["state"] == "awaiting":
+            self._ensure_settler(self.store.get_message(msg["id"]) or msg)
             return {
                 "ok": True, "state": "awaiting", "system": to_sys, "message_id": msg["id"],
                 "detail": f"No reply within {timeout}s — the message is delivered and Eve@{to_sys} may still be working. "
-                          f"Don't resend; check eve_thread later.",
+                          f"Don't resend; you will be notified when the reply lands (or check eve_thread later).",
             }
         return {
             "ok": False, "error": out.get("error_code") or "turn_failed",
             "detail": out.get("error_text") or "", "message_id": msg["id"],
         }
 
-    # -- transcripts ---------------------------------------------------------
+    # -- transcripts & inbox -------------------------------------------------
     def thread_transcript(self, viewer: str, other: str, limit: int = 20) -> list[dict]:
         a, b = sorted((viewer, other))
         th = self.store.get_thread(a, b, "")
@@ -297,5 +465,17 @@ class Conversation:
                 "time": m["created_at"], "from": m["from_sys"], "to": m["to_sys"],
                 "text": m["text"], "state": m["state"], "reply": m.get("reply_text"),
                 "latency_ms": m.get("latency_ms"), "error": m.get("error_code"),
+                "delayed": bool(m.get("async_reply")),
+            })
+        return out
+
+    def inbox(self, system_id: str, limit: int = 20) -> list[dict]:
+        out = []
+        for m in self.store.list_inbox_messages(system_id, limit):
+            out.append({
+                "message_id": m["id"], "to": m["to_sys"], "your_message": m["text"],
+                "reply": m.get("reply_text"), "state": m["state"],
+                "answered_at": m.get("answered_at"), "latency_ms": m.get("latency_ms"),
+                "notified": bool(m.get("notified")),
             })
         return out

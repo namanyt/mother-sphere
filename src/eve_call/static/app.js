@@ -1,0 +1,210 @@
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  const state = {
+    systems: [], recent: [], stats: {}, started_at: null,
+    nodes: {}, feed: [], seen: new Set(),
+  };
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+  const fmtLat = (ms) => ms == null ? "—" : (ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms + " ms");
+
+  // ---------- clock / uptime
+  function tickClock() {
+    $("clock").textContent = new Date().toTimeString().slice(0, 8);
+    if (state.started_at) {
+      const s = Math.max(0, Math.floor((Date.now() - Date.parse(state.started_at)) / 1000));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+      $("uptime").textContent = `up ${h}h ${String(m).padStart(2, "0")}m`;
+    }
+  }
+  setInterval(tickClock, 1000);
+  tickClock();
+
+  // ---------- CDR feed (built from hub events)
+  function feedItem(ev) {
+    switch (ev.type) {
+      case "message.sent":
+        return { cls: "", key: `s:${ev.message_id}`, html: `${esc(ev.from_sys)} → ${esc(ev.to_sys)} <span class="quote">“${esc(cut(ev.preview, 90))}”</span>` };
+      case "message.reply":
+        return { cls: "reply", key: `r:${ev.message_id}`, html: `↩ ${esc(ev.to_sys)} → ${esc(ev.from_sys)} <span class="quote">“${esc(cut(ev.reply_preview, 90))}”</span> <span class="lat">· ${fmtLat(ev.latency_ms)}${ev.delayed ? " · async" : ""}</span>` };
+      case "message.timeout":
+        return { cls: "sys", html: `${esc(ev.from_sys)} → ${esc(ev.to_sys)} still working after ${ev.waited_s}s` };
+      case "message.failed":
+        return { cls: "fail", html: `✖ ${esc(ev.from_sys)} → ${esc(ev.to_sys)} failed: ${esc(ev.error || "error")}` };
+      case "registry.registered":
+        return { cls: "sys", html: `◉ ${esc(ev.system)} joined the switchboard` };
+      case "registry.updated":
+        return { cls: "sys", html: `◉ ${esc(ev.system)} updated its card` };
+      case "registry.removed":
+        return { cls: "sys", html: `○ ${esc(ev.system)} left the switchboard` };
+      case "presence":
+        return { cls: ev.online ? "sys" : "fail", html: `${esc(ev.system)} ${ev.online ? "online" : "OFFLINE"}` };
+      case "status":
+        return { cls: "sys", html: `${esc(ev.system)} status: ${esc(ev.status || "—")}` };
+      case "notify.sent":
+        return { cls: "sys", html: `↳ notification delivered to ${esc(ev.to)}` };
+      default:
+        return null;
+    }
+  }
+
+  function addFeed(ev) {
+    const item = feedItem(ev);
+    if (!item) return;
+    const key = item.key || `${ev.ts}|${ev.type}|${ev.system || ev.message_id || ev.to || ""}`;
+    if (state.seen.has(key)) return;
+    state.seen.add(key);
+    state.feed.unshift({ t: String(ev.ts || "").slice(11, 19), cls: item.cls, html: item.html });
+    if (state.feed.length > 90) state.feed.length = 90;
+  }
+
+  function renderFeed() {
+    $("feed").innerHTML = state.feed
+      .map((f) => `<div class="fi ${f.cls}"><span class="t">${esc(f.t)}</span><span class="c">${f.html}</span></div>`)
+      .join("");
+  }
+
+  // ---------- lines column
+  function renderSystems() {
+    const sys = state.systems;
+    $("line-count").textContent = String(sys.length);
+    $("system-cards").innerHTML = sys.map((s) => `
+      <div class="card ${s.online ? "" : "offline"}">
+        <div class="row1">
+          <span class="led ${s.online ? "on" : "off"}"></span>
+          <span class="name">${esc(s.label || s.id)}</span>
+          <span class="id">${esc(s.id)}</span>
+          <span class="lat">${s.online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</span>
+        </div>
+        <div class="intro">${esc(s.introduction || "")}</div>
+        ${s.status ? `<div class="status">▸ ${esc(s.status)}</div>` : ""}
+        ${(s.tags || []).length ? `<div class="tags">${s.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
+      </div>`).join("");
+
+    const offline = sys.filter((s) => !s.online).length;
+    const ls = $("link-status");
+    if (!sys.length) { ls.textContent = "NO LINES"; ls.className = "link-status"; }
+    else if (offline) { ls.textContent = `${offline} LINK${offline > 1 ? "S" : ""} DOWN`; ls.className = "link-status alarm"; }
+    else { ls.textContent = "ALL LINKS NOMINAL"; ls.className = "link-status nominal"; }
+    $("board-sub").textContent = `${sys.length - offline}/${sys.length} online`;
+  }
+
+  // ---------- stats bar
+  function renderStats() {
+    const st = state.stats || {};
+    $("st-today").textContent = st.messages_today ?? 0;
+    $("st-latency").textContent = st.avg_latency_ms != null ? fmtLat(st.avg_latency_ms) : "—";
+    $("st-pending").textContent = st.pending ?? 0;
+    $("st-failed").textContent = st.failed ?? 0;
+    $("st-threads").textContent = st.threads ?? 0;
+    $("st-online").textContent = `${state.systems.filter((s) => s.online).length}/${state.systems.length}`;
+  }
+
+  // ---------- SVG node graph
+  function renderGraph() {
+    const svg = $("graph");
+    const sys = state.systems;
+    const W = 860, H = 520, cx = W / 2, cy = H / 2;
+    const n = sys.length;
+    state.nodes = {};
+    let inner = `<defs><filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+    const pos = {};
+    sys.forEach((s, i) => {
+      let x, y;
+      if (n === 1) { x = cx; y = cy; }
+      else if (n === 2) { x = cx + (i === 0 ? -1 : 1) * 230; y = cy; }
+      else {
+        const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+        x = cx + Math.cos(ang) * 310; y = cy + Math.sin(ang) * 175;
+      }
+      pos[s.id] = { x, y };
+      state.nodes[s.id] = { x, y };
+    });
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const a = pos[sys[i].id], b = pos[sys[j].id];
+      inner += `<line class="link-line" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
+    }
+    sys.forEach((s) => {
+      const p = pos[s.id];
+      const online = !!s.online;
+      inner += `<g class="node ${online ? "online" : "offline"}">
+        <circle class="node-ring" cx="${p.x}" cy="${p.y}" r="36"/>
+        <circle class="core" cx="${p.x}" cy="${p.y}" r="${online ? 7 : 5}"/>
+        <text class="node-label" x="${p.x}" y="${p.y + 56}">${esc(s.label || s.id)}</text>
+        <text class="node-sub" x="${p.x}" y="${p.y + 72}">${online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</text>
+      </g>`;
+    });
+    svg.innerHTML = inner;
+    $("board-hint").style.display = n ? "none" : "";
+  }
+
+  function pulse(fromId, toId, back) {
+    const a = state.nodes[fromId], b = state.nodes[toId];
+    if (!a || !b) return;
+    const svg = $("graph");
+    const c = document.createElementNS(SVG_NS, "circle");
+    c.setAttribute("r", "5");
+    c.style.fill = back ? "#57ffa8" : "#3fd4ff";
+    c.style.filter = `drop-shadow(0 0 6px ${back ? "#57ffa8" : "#3fd4ff"})`;
+    svg.appendChild(c);
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const bend = 46 * (back ? -1 : 1);
+    const mx = (a.x + b.x) / 2 + nx * bend, my = (a.y + b.y) / 2 + ny * bend;
+    const t0 = performance.now(), dur = 850;
+    function frame(t) {
+      const p = Math.min(1, (t - t0) / dur), q = 1 - p;
+      c.setAttribute("cx", q * q * a.x + 2 * q * p * mx + p * p * b.x);
+      c.setAttribute("cy", q * q * a.y + 2 * q * p * my + p * p * b.y);
+      if (p < 1) requestAnimationFrame(frame); else c.remove();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- state / SSE wiring
+  function applyState(d) {
+    state.systems = d.systems || [];
+    state.recent = d.recent || [];
+    state.stats = d.stats || {};
+    state.started_at = d.started_at || state.started_at;
+    (d.events || []).forEach(addFeed);
+    renderSystems(); renderStats(); renderGraph(); renderFeed(); tickClock();
+  }
+
+  let refreshTimer = null;
+  function scheduleRefresh(delay) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refresh, delay ?? 350);
+  }
+
+  async function refresh() {
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      if (r.ok) applyState(await r.json());
+    } catch (e) { /* keep last known state */ }
+  }
+
+  function handleEvent(ev) {
+    if (ev.type === "hello") { scheduleRefresh(50); return; }
+    addFeed(ev);
+    renderFeed();
+    if (ev.type === "message.sent") pulse(ev.from_sys, ev.to_sys, false);
+    if (ev.type === "message.reply") pulse(ev.to_sys, ev.from_sys, true);
+    if (/^(registry\.|presence$|status$|message\.|notify\.)/.test(ev.type)) scheduleRefresh(350);
+  }
+
+  function connect() {
+    const es = new EventSource("/api/events");
+    es.onmessage = (m) => {
+      let ev; try { ev = JSON.parse(m.data); } catch (e) { return; }
+      handleEvent(ev);
+    };
+    es.onerror = () => { /* EventSource reconnects automatically */ };
+  }
+
+  refresh().then(connect);
+})();

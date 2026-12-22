@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 
 from .errors import EveCallError, error_payload
 
@@ -23,6 +24,27 @@ def _gate(core: "Core", system_id: str) -> dict:
     return s
 
 
+def _caller_session(ctx: "Context | None") -> str | None:
+    """The originating OpenCode session id, when the client passes it in _meta."""
+    if ctx is None:
+        return None
+    try:
+        rc = ctx.request_context
+    except Exception:
+        return None
+    meta = getattr(rc, "meta", None)
+    if isinstance(meta, Mapping):
+        v = meta.get("ai.opencode/sessionID")
+        if v:
+            return str(v)
+    params = getattr(rc, "params", None)
+    if isinstance(params, Mapping):
+        mm = params.get("_meta")
+        if isinstance(mm, Mapping) and mm.get("ai.opencode/sessionID"):
+            return str(mm["ai.opencode/sessionID"])
+    return None
+
+
 def build_system_server(system_id: str, core: "Core") -> MCPServer:
     server = MCPServer(
         name=f"eve-call-{system_id}",
@@ -30,7 +52,8 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             f"You are connected to eve-call as the line for system '{system_id}'. "
             "If you are not registered yet, call register_self first (introduce yourself). "
             "After that: list_eves shows the other Eves, ask_eve messages one of them like a "
-            "colleague (it waits for their reply), eve_thread shows your conversation history."
+            "colleague (it waits for their reply), eve_thread shows your conversation history, "
+            "eve_inbox shows replies that arrived asynchronously."
         ),
     )
 
@@ -64,7 +87,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
     @server.tool(
         description=(
             "Directory of the other Eves on the eve-call switchboard: system id, introduction card, "
-            "tags, online status, latency."
+            "tags, status line, online status, latency."
         )
     )
     async def list_eves() -> str:
@@ -76,7 +99,8 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
                     continue
                 out.append({
                     "system": s["id"], "label": s["label"], "introduction": s["introduction"],
-                    "tags": s["tags"], "online": s["online"], "latency_ms": s["latency_ms"],
+                    "tags": s["tags"], "status": s.get("status") or "",
+                    "online": s["online"], "latency_ms": s["latency_ms"],
                     "last_seen_at": s["last_seen_at"],
                 })
             return json.dumps({"ok": True, "you": system_id, "eves": out}, ensure_ascii=False)
@@ -87,18 +111,22 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
         description=(
             "Send a message to the Eve on another system (ask a question, request work/research, or keep "
             "a conversation going). By default blocks and returns their reply text. wait=false returns "
-            "right after delivery. delivery='steer' reaches them before their next step even mid-work; "
-            "'queue' waits until their current turn finishes."
+            "right after delivery — the reply lands later as a notification (or in eve_inbox). "
+            "delivery='steer' reaches them before their next step even mid-work; 'queue' waits until "
+            "their current turn finishes. If a wait times out the peer is still working: you'll be "
+            "notified when the reply arrives (don't resend)."
         )
     )
     async def ask_eve(
-        system: str, message: str, wait: bool = True, timeout_s: int = 600, delivery: str = "steer",
+        ctx: Context, system: str, message: str, wait: bool = True, timeout_s: int = 600,
+        delivery: str = "steer",
     ) -> str:
         try:
             _gate(core, system_id)
             res = await core.conv.ask(
                 system_id, (system or "").strip().lower(), message,
                 wait=wait, timeout_s=timeout_s, delivery=delivery,
+                caller_session=_caller_session(ctx),
             )
             return json.dumps(res, ensure_ascii=False)
         except EveCallError as e:
@@ -113,6 +141,37 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             other = (system or "").strip().lower()
             rows = core.conv.thread_transcript(system_id, other, limit=limit)
             return json.dumps({"ok": True, "system": other, "messages": rows}, ensure_ascii=False)
+        except EveCallError as e:
+            return json.dumps(error_payload(e), ensure_ascii=False)
+
+    @server.tool(
+        description="Replies to your messages that arrived asynchronously — after a wait=false send or after a wait timed out."
+    )
+    async def eve_inbox(limit: int = 20) -> str:
+        try:
+            _gate(core, system_id)
+            items = core.conv.inbox(system_id, limit=limit)
+            return json.dumps({"ok": True, "inbox": items}, ensure_ascii=False)
+        except EveCallError as e:
+            return json.dumps(error_payload(e), ensure_ascii=False)
+
+    @server.tool(description="Set your status line shown on the eve-call dashboard and to the other Eves.")
+    async def set_status(text: str) -> str:
+        try:
+            _gate(core, system_id)
+            rec = core.registry.set_status(system_id, text)
+            return json.dumps({"ok": True, "system": system_id, "status": rec.get("status", "")}, ensure_ascii=False)
+        except EveCallError as e:
+            return json.dumps(error_payload(e), ensure_ascii=False)
+
+    @server.tool(
+        description="Remove this system's Eve from the eve-call switchboard (deregister). You can register_self again later."
+    )
+    async def unregister_self() -> str:
+        try:
+            _gate(core, system_id)
+            core.registry.unregister(system_id)
+            return json.dumps({"ok": True, "system": system_id, "message": "removed from the switchboard"}, ensure_ascii=False)
         except EveCallError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 

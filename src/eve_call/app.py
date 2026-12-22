@@ -1,4 +1,4 @@
-"""FastAPI app: health endpoint + the /mcp/<system-id> MCP dispatcher."""
+"""FastAPI app: health, onboarding, state/SSE for the dashboard, static UI + the /mcp dispatcher."""
 from __future__ import annotations
 
 import asyncio
@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
 from starlette.types import Receive, Scope, Send
 
@@ -21,6 +22,7 @@ from .registry import SYSTEM_ID_RE, Registry
 from .store import Store
 
 VERSION = "0.1.0"
+STATIC_DIR = Path(__file__).parent / "static"
 
 
 @dataclass
@@ -128,6 +130,32 @@ class MCPDispatcher:
         await (await self._app_for(system_id))(scope, receive, send)
 
 
+def build_state(core: Core, started_at: str) -> dict:
+    systems = []
+    for s in core.store.list_systems():
+        systems.append({
+            "id": s["id"], "label": s["label"], "introduction": s["introduction"], "tags": s["tags"],
+            "online": s["online"], "latency_ms": s["latency_ms"], "last_seen_at": s["last_seen_at"],
+            "status": s.get("status") or "", "oc_version": s.get("oc_version"),
+            "registered_at": s["registered_at"],
+        })
+    recent = []
+    for m in core.store.list_recent_messages(50):
+        recent.append({
+            "id": m["id"], "thread_id": m["thread_id"], "from": m["from_sys"], "to": m["to_sys"],
+            "text": (m["text"] or "")[:300], "delivery": m.get("delivery"), "state": m["state"],
+            "created_at": m["created_at"], "answered_at": m.get("answered_at"),
+            "latency_ms": m.get("latency_ms"), "reply": (m.get("reply_text") or "")[:300],
+            "error": m.get("error_code"), "delayed": bool(m.get("async_reply")),
+            "depth": m.get("depth") or 0,
+        })
+    return {
+        "service": "eve-call", "version": VERSION, "now": utcnow(), "started_at": started_at,
+        "systems": systems, "recent": recent, "events": core.hub.recent(120),
+        "stats": core.store.stats(),
+    }
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = Store(settings.db_path)
@@ -139,9 +167,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     conv = Conversation(
         store, hub, registry,
         default_timeout_s=settings.default_timeout_s, max_timeout_s=settings.max_timeout_s,
+        max_depth=settings.max_depth, burst_window_s=settings.burst_window_s,
+        burst_limit=settings.burst_limit, settle_timeout_s=settings.settle_timeout_s,
+        notify_async=settings.notify_async,
     )
     core = Core(settings=settings, store=store, hub=hub, registry=registry, conv=conv)
     dispatcher = MCPDispatcher(core, host=settings.host)
+    started_at = utcnow()
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -152,6 +184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             presence_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await presence_task
+            await conv.shutdown()
             await dispatcher.shutdown()
             await registry.aclose()
             store.close()
@@ -164,11 +197,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz():
         return {"ok": True, "service": "eve-call", "version": VERSION, "systems": store.count_systems()}
 
+    @app.get("/api/state")
+    async def api_state():
+        return build_state(core, started_at)
+
+    @app.get("/api/events")
+    async def api_events(request: Request):
+        async def gen():
+            q = hub.subscribe()
+            try:
+                yield "retry: 2000\n\n"
+                yield "data: " + json.dumps({"type": "hello", "ts": utcnow()}) + "\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        ev = await asyncio.wait_for(q.get(), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+            finally:
+                hub.unsubscribe(q)
+
+        return StreamingResponse(gen(), media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive",
+        })
+
     @app.get("/")
     async def root():
+        index = STATIC_DIR / "index.html"
+        if index.exists():
+            return FileResponse(index)
         return JSONResponse({
             "service": "eve-call", "version": VERSION,
-            "hello": "/hello", "mcp": "/mcp/<system-id>", "note": "Jarvis dashboard lands in M3",
+            "hello": "/hello", "mcp": "/mcp/<system-id>",
         })
 
     def _skill_file() -> Path | None:
@@ -211,5 +274,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return Response(p.read_text(encoding="utf-8"), media_type="text/markdown; charset=utf-8")
 
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.mount("/mcp", dispatcher)
     return app

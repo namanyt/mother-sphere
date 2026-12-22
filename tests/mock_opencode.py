@@ -38,8 +38,8 @@ class MockState:
         self.fail_next: list[tuple[int, str]] = []
         self.info_calls: int = 0
 
-    def add_session(self) -> dict:
-        sid = "ses_" + uuid.uuid4().hex[:12]
+    def add_session(self, sid: str | None = None) -> dict:
+        sid = sid or ("ses_" + uuid.uuid4().hex[:12])
         s: dict = {"id": sid, "title": "", "metadata": {}, "messages": [], "_turn": None}
         self.sessions[sid] = s
         return s

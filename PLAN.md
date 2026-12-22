@@ -1,7 +1,7 @@
 # eve-call — plan
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M1.1** — conversation core + self-registering registry + `/hello` onboarding page, tested · port **5090** · repo `D:\Dev\eve-call`
+> State: **M3 done** — switchboard core + registry + `/hello` + async notify/inbox/guardrails + Jarvis dashboard · 17 tests green · port **5090** · repo `D:\Dev\eve-call`
 
 ## 1. What it is
 
@@ -156,11 +156,12 @@ Caller identity = endpoint (`/mcp/<system>`).
 | Tool | Args | Behaviour |
 |---|---|---|
 | `list_eves` | — | directory: system cards — description, online, latency, last seen, status line |
-| `ask_eve` | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"`, `thread?` | send a message; with `wait` returns the reply; `wait=false` returns message id (reply arrives as notification / `eve_inbox`) |
+| `ask_eve` | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"` | send a message; with `wait` returns the reply; `wait=false` returns message id (reply arrives as notification / `eve_inbox`); timeout → `awaiting` + later notify |
 | `eve_thread` | `system`, `limit=20` | conversation transcript with a system |
 | `eve_inbox` | `limit=20` | messages/replies delivered to you asynchronously |
 | `set_status` | `text` | your status line on the dashboard |
 | `register_self` | `introduction`, `tags?`, `label?`, `opencode_url`, `opencode_password` | lobby (unregistered) tool: introduce yourself & register your system — validated via `/api/info`; call again to update your intro |
+| `unregister_self` | — | remove your system from the switchboard |
 | `broadcast` *(later)* | `message` | one message to every other system |
 
 ## 6. The skill — `skills/eve-call/SKILL.md`
@@ -282,9 +283,12 @@ Dockerfile  docker-compose.yml
   presence loop). 7 tests green against mock OpenCode peers: registration errors (auth/offline), directory,
   round-trip, clarifying-question multi-turn, steer mid-turn, timeout→awaiting, caller-waiting guard,
   session-missing recovery, 503 retry.
-- **M2 — async + full tools**: `wait=false` + callback notification into caller session (`_meta.sessionID`),
-  `eve_inbox`, `set_status`, guardrails (waiting-caller refusal, depth, burst fuse).
-- **M3 — dashboard**: `/api/state`, SSE `/api/events`, Jarvis UI.
+- **M2 — async + full tools + guardrails** ✅ — background settle watcher (replies after `wait=false`/timeout
+  get recorded as `answered` + `async_reply`, and a synthetic notification is pushed into the caller's origin
+  session via `_meta["ai.opencode/sessionID"]`, falling back to inbox), `eve_inbox`, `set_status`,
+  `unregister_self`, depth tracking (parent msg → child depth, max 3), per-pair burst fuse.
+- **M3 — dashboard** ✅ — `GET /api/state` snapshot, `GET /api/events` SSE (hub ring + live), static Jarvis UI
+  at `/` (SVG node graph with animated message/reply pulses, line cards, CDR feed, stats bar, alarm states).
 - **M4 — deploy**: Docker on powerbox :5090; register MCP + install skill on MAINFRAME & OmniBook; first real
   message between the Eves; dashboard live.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, tokens, replay.

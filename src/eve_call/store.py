@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS systems (
   latency_ms INTEGER,
   last_seen_at TEXT,
   oc_version TEXT,
+  status TEXT NOT NULL DEFAULT '',
   registered_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -41,6 +42,10 @@ CREATE TABLE IF NOT EXISTS messages (
   delivery TEXT,
   state TEXT NOT NULL,
   opencode_session_id TEXT,
+  depth INTEGER NOT NULL DEFAULT 0,
+  caller_session TEXT,
+  async_reply INTEGER NOT NULL DEFAULT 0,
+  notified INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   delivered_at TEXT,
   answered_at TEXT,
@@ -54,11 +59,13 @@ CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at
 
 _SYSTEM_FIELDS = {
     "label", "introduction", "tags", "opencode_url", "opencode_password",
-    "online", "latency_ms", "last_seen_at", "oc_version", "registered_at", "updated_at",
+    "online", "latency_ms", "last_seen_at", "oc_version", "status",
+    "registered_at", "updated_at",
 }
 _MESSAGE_FIELDS = {
     "state", "opencode_session_id", "delivered_at", "answered_at",
     "latency_ms", "reply_text", "error_code", "error_text",
+    "depth", "caller_session", "async_reply", "notified",
 }
 
 
@@ -76,7 +83,18 @@ class Store:
     def init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(SCHEMA)
+            # lightweight migrations for DBs created by older builds
+            self._ensure_column("systems", "status", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column("messages", "depth", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column("messages", "caller_session", "TEXT")
+            self._ensure_column("messages", "async_reply", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column("messages", "notified", "INTEGER NOT NULL DEFAULT 0")
             self._conn.commit()
+
+    def _ensure_column(self, table: str, col: str, decl: str) -> None:
+        cols = [r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()]
+        if col not in cols:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
     def close(self) -> None:
         with self._lock:
@@ -93,6 +111,8 @@ class Store:
         d = dict(row)
         d["tags"] = json.loads(d.get("tags") or "[]")
         d["online"] = bool(d.get("online"))
+        if d.get("status") is None:
+            d["status"] = ""
         return d
 
     def get_system(self, sid: str) -> dict | None:
@@ -113,13 +133,13 @@ class Store:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO systems (id,label,introduction,tags,opencode_url,opencode_password,"
-                "online,latency_ms,last_seen_at,oc_version,registered_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "online,latency_ms,last_seen_at,oc_version,status,registered_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     d["id"], d.get("label") or d["id"], d.get("introduction", ""),
                     json.dumps(d.get("tags") or []), d["opencode_url"], d["opencode_password"],
                     int(bool(d.get("online", 0))), d.get("latency_ms"), d.get("last_seen_at"),
-                    d.get("oc_version"), d["registered_at"], d["updated_at"],
+                    d.get("oc_version"), d.get("status") or "", d["registered_at"], d["updated_at"],
                 ),
             )
             self._conn.commit()
@@ -190,11 +210,14 @@ class Store:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO messages (id,thread_id,from_sys,to_sys,text,delivery,state,"
-                "opencode_session_id,created_at,delivered_at,answered_at,latency_ms,reply_text,"
-                "error_code,error_text) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "opencode_session_id,depth,caller_session,async_reply,notified,created_at,"
+                "delivered_at,answered_at,latency_ms,reply_text,error_code,error_text) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     d["id"], d["thread_id"], d["from_sys"], d["to_sys"], d["text"],
-                    d.get("delivery"), d["state"], d.get("opencode_session_id"), d["created_at"],
+                    d.get("delivery"), d["state"], d.get("opencode_session_id"),
+                    int(d.get("depth") or 0), d.get("caller_session"),
+                    int(d.get("async_reply") or 0), int(d.get("notified") or 0), d["created_at"],
                     d.get("delivered_at"), d.get("answered_at"), d.get("latency_ms"),
                     d.get("reply_text"), d.get("error_code"), d.get("error_text"),
                 ),
@@ -224,3 +247,46 @@ class Store:
                 (thread_id, int(limit)),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def find_message_by_session(self, session_id: str) -> dict | None:
+        """Most recent message delivered into the given OpenCode session (for depth tracking)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM messages WHERE opencode_session_id=? ORDER BY rowid DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_recent_messages(self, limit: int = 50) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM messages ORDER BY rowid DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_inbox_messages(self, system_id: str, limit: int = 20) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM messages WHERE from_sys=? AND async_reply=1 ORDER BY rowid DESC LIMIT ?",
+                (system_id, int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def stats(self) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM threads) AS threads,
+                  (SELECT COUNT(*) FROM messages WHERE substr(created_at,1,10)=date('now')) AS messages_today,
+                  (SELECT COUNT(*) FROM messages) AS messages_total,
+                  (SELECT COUNT(*) FROM messages WHERE state='answered') AS answered,
+                  (SELECT COUNT(*) FROM messages WHERE state IN ('created','delivered','awaiting')) AS pending,
+                  (SELECT COUNT(*) FROM messages WHERE state='failed') AS failed,
+                  (SELECT AVG(latency_ms) FROM messages WHERE latency_ms IS NOT NULL) AS avg_latency_ms
+                """
+            ).fetchone()
+        d = dict(row)
+        if d.get("avg_latency_ms") is not None:
+            d["avg_latency_ms"] = int(round(d["avg_latency_ms"]))
+        return d

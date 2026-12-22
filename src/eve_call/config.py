@@ -18,6 +18,11 @@ class Settings:
     max_timeout_s: int = 3600
     http_timeout: float = 10.0
     skill_path: str = "skills/eve-call/SKILL.md"
+    max_depth: int = 3
+    burst_window_s: float = 120.0
+    burst_limit: int = 20
+    settle_timeout_s: int = 1800
+    notify_async: bool = True
 
 
 def load_settings() -> Settings:

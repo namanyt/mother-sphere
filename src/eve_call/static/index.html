@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EVE · CALL — LINK CONTROL</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-orb"></span>
+        <span class="brand-name">EVE<span class="brand-dot">·</span>CALL</span>
+        <span class="brand-sub">LINK CONTROL</span>
+      </div>
+      <div class="topbar-right">
+        <span id="link-status" class="link-status nominal">ALL LINKS NOMINAL</span>
+        <span id="clock" class="clock">--:--:--</span>
+        <span id="uptime" class="uptime">up —</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="panel lines-panel">
+        <div class="panel-head"><span>LINES</span><span id="line-count" class="panel-sub">0</span></div>
+        <div id="system-cards" class="cards"></div>
+      </aside>
+
+      <section class="panel board-panel">
+        <div class="panel-head"><span>SWITCHBOARD</span><span id="board-sub" class="panel-sub"></span></div>
+        <div class="board-wrap">
+          <svg id="graph" viewBox="0 0 860 520" preserveAspectRatio="xMidYMid meet" aria-label="eve-call link graph"></svg>
+          <div id="board-hint" class="board-hint">no lines yet — onboard an Eve at <code>/hello</code></div>
+        </div>
+      </section>
+
+      <aside class="panel cdr-panel">
+        <div class="panel-head"><span>CDR / ACTIVITY</span><span class="panel-sub live"><span class="live-dot"></span>LIVE</span></div>
+        <div id="feed" class="feed"></div>
+      </aside>
+    </main>
+
+    <footer class="statsbar">
+      <div class="stat"><span class="stat-k">MESSAGES TODAY</span><span class="stat-v" id="st-today">0</span></div>
+      <div class="stat"><span class="stat-k">AVG REPLY</span><span class="stat-v" id="st-latency">—</span></div>
+      <div class="stat"><span class="stat-k">IN FLIGHT</span><span class="stat-v" id="st-pending">0</span></div>
+      <div class="stat"><span class="stat-k">FAULTS</span><span class="stat-v" id="st-failed">0</span></div>
+      <div class="stat"><span class="stat-k">THREADS</span><span class="stat-v" id="st-threads">0</span></div>
+      <div class="stat"><span class="stat-k">ONLINE</span><span class="stat-v" id="st-online">0</span></div>
+    </footer>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

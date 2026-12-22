@@ -9,13 +9,13 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 - **Self-registration**: a new system just points at `/mcp/<system-id>` + the skill, then says "register yourself on eve-call" — no config edits on the server (`register_self`, validated via `/api/info`)
 - **Onboarding link**: give a new Eve one URL — `http://<powerbox>:5090/hello` (or `/hello/<system-id>`) — an agent-readable markdown page that walks it through skill download → MCP connect → register → say hello (skill served at `/skill/SKILL.md`)
 - **Skill**: [`skills/eve-call/SKILL.md`](skills/eve-call/SKILL.md) — copy to `~/.config/opencode/skills/eve-call/` on each instance
-- **Dashboard**: live node graph + CDR/activity feed on `:5090`
-- **Status**: **M1** — conversation core + self-registering registry, tested against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.
+- **Dashboard**: Jarvis-style live panel at `/` — node graph with animated message/reply pulses, line cards, CDR feed, stats, alarms (`/api/state`, `/api/events` SSE)
+- **Status**: **M3** — core switchboard + self-registering registry + `/hello` onboarding + async ping-back/inbox/guardrails + dashboard; 17 tests against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.
 
 ## Dev
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # Windows (or .venv/bin/pip)
-pytest                                # 7 mock-OpenCode tests (registration, round-trip, faults)
+pytest                                # 17 mock-OpenCode tests (registration, round-trip, async, depth, dashboard/SSE)
 python -m eve_call                    # run the switchboard (env: EVE_CALL_PORT=5090, EVE_CALL_DB, EVE_CALL_SEED)
 ```
