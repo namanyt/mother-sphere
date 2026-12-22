@@ -490,6 +490,13 @@ Dockerfile  docker-compose.yml
   the board panel (duplicated the canvas edge badges/tooltips, ate ~240 px) — route stats live on
   edge hover + click-an-edge route modal (stats + recent messages on that pair); board meta
   counts live routes only; the canvas grows into the reclaimed space. Tests: 37.
+- **M5.16 — 3D circular canvas** ✅ — nodes sit on a true circle (perspective-compensated world
+  radius so projected centres lie EXACTLY on the ring — radius spread 0.00 measured), rendered
+  through a perspective camera with alternating depth layers (near orbs 28 px vs far 21 px),
+  sphere-shaded orbs (radial light, rim arc, specular highlight), edges as 3D quadratic beziers
+  bowed from centre + lifted toward the camera (projected polylines, depth-scaled glow and
+  comet packets), circular orbit decor (no ellipse anywhere). Hit-testing, hover tooltips,
+  node-click model picker, edge-click route modal all work on the projected geometry.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
