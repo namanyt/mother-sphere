@@ -307,7 +307,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(error_payload(e), status_code=status)
 
     @app.get("/api/bridge/{system_id}/inbox")
-    async def bridge_inbox(system_id: str, wait: float = 25.0):
+    async def bridge_inbox(system_id: str, wait: float = 25.0, request: Request = None):
         sid, system, line = _bridge_line_or_404(system_id)
         if line is None:
             return JSONResponse(
@@ -317,7 +317,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         line.touch()
         wait_s = max(0.0, min(float(wait or 0.0), 30.0))
-        items = await line.poll(wait_s)
+        items = await line.poll(wait_s, request.is_disconnected if request is not None else None)
         line.touch()
         return {"ok": True, "items": items, "model": system.get("model"), "now": utcnow()}
 

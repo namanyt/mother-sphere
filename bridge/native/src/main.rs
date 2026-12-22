@@ -1776,21 +1776,21 @@ fn spawn_detached(exe: &Path, config: &Path, log_path: &Path) -> Result<(), Stri
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let f = OpenOptions::new().append(true).create(true).open(log_path).map_err(|e| format!("log file: {e}"))?;
-        let f2 = f.try_clone().map_err(|e| format!("log file: {e}"))?;
-        let mut cmd = Command::new(exe);
-        cmd.arg("--config").arg(config);
-        cmd.stdin(Stdio::null()).stdout(Stdio::from(f)).stderr(Stdio::from(f2));
         let base = 0x00000008u32 | 0x00000200u32; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         let breakaway = 0x01000000u32; // CREATE_BREAKAWAY_FROM_JOB
-        match cmd.creation_flags(base | breakaway).spawn() {
+        // each attempt opens its own log handles (a failed spawn consumes its stdio handles)
+        let try_spawn = |flags: u32| -> std::io::Result<std::process::Child> {
+            let f = OpenOptions::new().append(true).create(true).open(log_path)?;
+            let f2 = f.try_clone()?;
+            let mut cmd = Command::new(exe);
+            cmd.arg("--config").arg(config);
+            cmd.stdin(Stdio::null()).stdout(Stdio::from(f)).stderr(Stdio::from(f2));
+            cmd.creation_flags(flags).spawn()
+        };
+        match try_spawn(base | breakaway) {
             Ok(_) => Ok(()),
-            Err(_) => {
-                let mut cmd2 = Command::new(exe);
-                cmd2.arg("--config").arg(config);
-                cmd2.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-                cmd2.creation_flags(base).spawn().map(|_| ()).map_err(|e| format!("spawn: {e}"))
-            }
+            // the caller's job object doesn't allow breakaway: detach within it instead
+            Err(_) => try_spawn(base).map(|_| ()).map_err(|e| format!("spawn: {e}")),
         }
     }
     #[cfg(not(windows))]

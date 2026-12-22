@@ -53,19 +53,43 @@ class BridgeLine:
     def connected(self, ttl: float = BRIDGE_TTL_S) -> bool:
         return self.last_seen > 0 and (time.monotonic() - self.last_seen) <= ttl
 
-    async def poll(self, wait_s: float) -> list[dict]:
-        """Long-poll for queued work items (drains everything currently waiting)."""
+    async def poll(self, wait_s: float, is_disconnected=None) -> list[dict]:
+        """Long-poll for queued work items (drains everything currently waiting).
+
+        Disconnect-aware: if the calling bridge disappears mid-poll (killed, restarted, migrated),
+        this returns without consuming work — and items fetched in the same instant are put back —
+        so a message is never swallowed by a dead long-poll connection.
+        """
+        deadline = time.monotonic() + max(0.0, wait_s)
         items: list[dict] = []
-        if wait_s > 0 and self.queue.empty():
+        while True:
+            if is_disconnected is not None:
+                try:
+                    if await is_disconnected():
+                        return []
+                except Exception:
+                    pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
-                items.append(await asyncio.wait_for(self.queue.get(), timeout=wait_s))
+                items.append(await asyncio.wait_for(self.queue.get(), timeout=min(0.4, remaining)))
+                break
             except asyncio.TimeoutError:
-                return []
+                continue
         while True:
             try:
                 items.append(self.queue.get_nowait())
             except asyncio.QueueEmpty:
                 break
+        if items and is_disconnected is not None:
+            try:
+                if await is_disconnected():
+                    for it in items:  # client vanished in the same instant — hand the work to the next poll
+                        self.queue.put_nowait(it)
+                    return []
+            except Exception:
+                pass
         return items
 
     async def record(self, message_id: str, outcome: dict) -> None:

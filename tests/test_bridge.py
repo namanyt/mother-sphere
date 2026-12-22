@@ -569,3 +569,34 @@ async def test_bridge_restart_grace_and_quiet_reregistration(env):
         changed = await hc.post("/api/bridge/codexbox/register", json=bridge_payload(introduction="New intro text"))
         assert changed.status_code == 200
         assert counts()["updated"] == base["updated"] + 1
+
+
+async def test_inbox_item_not_swallowed_by_dead_poll(env):
+    """A queued message must survive a stale long-poll connection (bridge killed / migrated mid-poll)."""
+    await register(env, "mainframe", "mainframe")
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        assert (await hc.post("/api/bridge/codexbox/register", json=bridge_payload())).status_code == 200
+
+    # ghost poll: open a long-poll like a bridge, then slam the connection shut (process replaced)
+    host, port = env["base"].replace("http://", "").split(":")
+    _reader, writer = await asyncio.open_connection(host, int(port))
+    writer.write(b"GET /api/bridge/codexbox/inbox?wait=15 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    await writer.drain()
+    await asyncio.sleep(0.3)
+    writer.close()
+    with contextlib.suppress(Exception):
+        await writer.wait_closed()
+
+    # the replacement bridge starts polling, then a message is delivered immediately (tiny race window)
+    async def handler(item, line_model):
+        return {"kind": "reply", "text": "survived: " + item["text"].splitlines()[-1]}
+
+    bridge = FakeBridge(env["base"], "codexbox", handler)
+    bridge.start()
+    try:
+        async with mcp_session(env["mcp"]("mainframe")) as s:
+            r = await call_json(s, "ask_eve", system="codexbox", message="not lost", timeout_s=12)
+            assert r["ok"] is True and r["state"] == "answered", r
+            assert r["reply"] == "survived: not lost"
+    finally:
+        await bridge.stop()
