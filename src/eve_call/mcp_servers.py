@@ -100,6 +100,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
                 out.append({
                     "system": s["id"], "label": s["label"], "introduction": s["introduction"],
                     "tags": s["tags"], "status": s.get("status") or "",
+                    "harness": s.get("harness") or "opencode",
                     "model": s.get("model"),
                     "online": s["online"], "latency_ms": s["latency_ms"],
                     "last_seen_at": s["last_seen_at"],

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS systems (
   tags TEXT NOT NULL DEFAULT '[]',
   opencode_url TEXT NOT NULL,
   opencode_password TEXT NOT NULL,
+  harness TEXT NOT NULL DEFAULT 'opencode',
   online INTEGER NOT NULL DEFAULT 0,
   latency_ms INTEGER,
   last_seen_at TEXT,
@@ -76,7 +77,7 @@ CREATE TABLE IF NOT EXISTS events (
 """
 
 _SYSTEM_FIELDS = {
-    "label", "introduction", "tags", "opencode_url", "opencode_password",
+    "label", "introduction", "tags", "opencode_url", "opencode_password", "harness",
     "online", "latency_ms", "last_seen_at", "oc_version", "status", "model",
     "plan_json", "plan_at", "registered_at", "updated_at",
 }
@@ -120,6 +121,7 @@ class Store:
             self._ensure_column("systems", "plan_json", "TEXT")
             self._ensure_column("systems", "plan_at", "TEXT")
             self._ensure_column("systems", "model", "TEXT")
+            self._ensure_column("systems", "harness", "TEXT NOT NULL DEFAULT 'opencode'")
             self._conn.commit()
 
     def _ensure_column(self, table: str, col: str, decl: str) -> None:
@@ -144,6 +146,8 @@ class Store:
         d["online"] = bool(d.get("online"))
         if d.get("status") is None:
             d["status"] = ""
+        if not d.get("harness"):
+            d["harness"] = "opencode"
         try:
             d["plan"] = json.loads(d["plan_json"]) if d.get("plan_json") else None
         except Exception:
@@ -168,12 +172,13 @@ class Store:
     def insert_system(self, d: dict) -> None:
         with self._lock:
             self._conn.execute(
-                "INSERT INTO systems (id,label,introduction,tags,opencode_url,opencode_password,"
+                "INSERT INTO systems (id,label,introduction,tags,opencode_url,opencode_password,harness,"
                 "online,latency_ms,last_seen_at,oc_version,status,registered_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     d["id"], d.get("label") or d["id"], d.get("introduction", ""),
-                    json.dumps(d.get("tags") or []), d["opencode_url"], d["opencode_password"],
+                    json.dumps(d.get("tags") or []), d.get("opencode_url") or "",
+                    d.get("opencode_password") or "", d.get("harness") or "opencode",
                     int(bool(d.get("online", 0))), d.get("latency_ms"), d.get("last_seen_at"),
                     d.get("oc_version"), d.get("status") or "", d["registered_at"], d["updated_at"],
                 ),

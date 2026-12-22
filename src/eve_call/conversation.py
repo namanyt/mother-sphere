@@ -78,16 +78,13 @@ class Conversation:
         system = self.registry.get(system_id)
         if not system:
             raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
-        client = self.registry.client_for(system)
+        adapter = self.registry.adapter_for(system)
         peer = thread["system_b"] if col == "session_a" else thread["system_a"]
-        data = await client.create_session(
+        sid = await adapter.create_session(
             title=f"eve-call · with Eve@{peer}",
             metadata={"eve_call": {"thread_id": thread["id"], "peer": peer}},
-            model=self._parse_model_ref(system.get("model")),
+            model=system.get("model"),
         )
-        sid = data.get("id")
-        if not sid:
-            raise EveCallError("peer_http", f"Eve@{system_id} returned no session id")
         self.store.set_thread_session(thread["id"], col, sid)
         self.hub.publish("thread.session_created", thread_id=thread["id"], system=system_id, session_id=sid)
         return sid
@@ -115,7 +112,7 @@ class Conversation:
             from_sys=from_sys, to_sys=to_sys, preview=text[:120], depth=depth,
         )
 
-        client = self.registry.client_for(target)
+        adapter = self.registry.adapter_for(target)
         hdr = f"[Eve@{from_sys} → you]" + (f" · depth {depth}/{self.max_depth}" if depth else "")
         formatted = f"{hdr}\n{text}"
         meta = {"eve_call": {"message_id": msg_id, "thread_id": thread["id"], "from": from_sys, "to": to_sys}}
@@ -124,10 +121,9 @@ class Conversation:
             for attempt in range(2):
                 sid = await self._ensure_session(thread, to_sys)
                 try:
-                    await client.synthetic(
+                    await adapter.send(
                         sid, message_id=msg_id, text=formatted,
-                        description=f"Eve@{from_sys} → you", metadata=meta,
-                        delivery=delivery, resume=True,
+                        description=f"Eve@{from_sys} → you", metadata=meta, delivery=delivery,
                     )
                     break
                 except EveCallError as e:
@@ -156,73 +152,8 @@ class Conversation:
 
     # -- reply correlation -------------------------------------------------
     @staticmethod
-    def _extract_reply(messages_desc: list[dict], our_id: str) -> dict:
-        """Given the session's messages (newest first), extract the reply produced after our message."""
-        idx = None
-        for i, m in enumerate(messages_desc):
-            if m.get("id") == our_id:
-                idx = i
-                break
-        if idx is None:
-            return {"kind": "none"}  # our message not in the visible window yet
-        newer = messages_desc[:idx]  # newer than ours (list is newest first)
-        texts: list[str] = []
-        error: str | None = None
-        usage = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0}
-        saw_usage = False
-        model: str | None = None
-        idle_seen = False
-        for m in reversed(newer):  # chronological
-            t = m.get("type")
-            if t == "assistant":
-                parts = m.get("content") or []
-                buf = []
-                for p in parts:
-                    if isinstance(p, dict) and p.get("type") == "text" and p.get("text"):
-                        buf.append(str(p["text"]))
-                if buf:
-                    texts.append("\n".join(buf).strip())
-                if m.get("error"):
-                    err = m["error"]
-                    error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-                tk = m.get("tokens")
-                if isinstance(tk, dict):
-                    saw_usage = True
-                    usage["input"] += int(tk.get("input") or 0)
-                    usage["output"] += int(tk.get("output") or 0)
-                    usage["reasoning"] += int(tk.get("reasoning") or 0)
-                    cache = tk.get("cache")
-                    if isinstance(cache, dict):
-                        usage["cache_read"] += int(cache.get("read") or 0)
-                        usage["cache_write"] += int(cache.get("write") or 0)
-                c = m.get("cost")
-                if isinstance(c, (int, float)):
-                    saw_usage = True
-                    usage["cost"] += float(c)
-                md = m.get("model")
-                if isinstance(md, dict) and md.get("id"):
-                    model = f"{md.get('providerID') or '?'}/{md['id']}"
-            elif t == "idle":
-                idle_seen = True
-                outcome = m.get("outcome")
-                if outcome not in (None, "ok", "success", "succeeded", "idle"):
-                    error = f"turn ended with outcome '{outcome}'"
-        # Only trust the text once the turn actually ended: mid-turn the assistant message is
-        # still streaming and we would return a partial prefix (this cut long replies short).
-        if not idle_seen:
-            return {"kind": "none"}
-        if texts:
-            return {
-                "kind": "reply", "text": "\n\n".join(texts),
-                "usage": usage if saw_usage else None, "model": model,
-            }
-        if error:
-            return {"kind": "error", "text": error}
-        return {"kind": "none"}
-
-    @staticmethod
     def _usage_fields(outcome: dict) -> dict:
-        """Map an _extract_reply outcome's usage/model to messages-table columns."""
+        """Map a normalized reply outcome's usage/model to messages-table columns."""
         fields: dict = {}
         u = outcome.get("usage")
         if isinstance(u, dict):
@@ -256,19 +187,18 @@ class Conversation:
         system = self.registry.get(msg["to_sys"])
         if not system:
             return self._fail(msg["id"], "unknown_system", f"no Eve registered for '{msg['to_sys']}'")
-        client = self.registry.client_for(system)
+        adapter = self.registry.adapter_for(system)
         sid = msg.get("opencode_session_id")
         if not sid:
             return self._fail(msg["id"], "internal", "message has no session id")
         deadline = time.monotonic() + timeout_s
         while True:
             try:
-                msgs = await client.messages(sid, limit=100, order="desc")
+                outcome = await adapter.poll_reply(sid, msg["id"])
             except EveCallError as e:
                 if e.code == "session_missing":
                     return self._fail(msg["id"], "session_missing", "the thread session disappeared while waiting")
                 return self._fail(msg["id"], e.code, e.detail)
-            outcome = self._extract_reply(msgs, msg["id"])
             if outcome["kind"] == "reply":
                 text = outcome["text"]
                 latency = self._latency_ms(msg)
@@ -291,9 +221,9 @@ class Conversation:
                     waited_s=timeout_s,
                 )
                 return {"state": "awaiting"}
-            # block on the session (returns at once when idle), then re-check the messages
+            # block until the line shows activity (returns at once when idle), then re-check
             try:
-                await client.wait(sid, timeout=min(remaining, 10.0))
+                await adapter.wait_for_activity(sid, msg["id"], timeout=min(remaining, 10.0))
             except EveCallError:
                 pass
             await asyncio.sleep(0.2)
@@ -318,15 +248,14 @@ class Conversation:
                 system = self.registry.get(msg["to_sys"])
                 if not system:
                     return
-                client = self.registry.client_for(system)
+                adapter = self.registry.adapter_for(system)
                 try:
-                    msgs = await client.messages(sid, limit=100, order="desc")
+                    outcome = await adapter.poll_reply(sid, mid)
                 except EveCallError as e:
                     if e.code == "session_missing":
                         return
                     await asyncio.sleep(1.0)
                     continue
-                outcome = self._extract_reply(msgs, mid)
                 if outcome["kind"] == "reply":
                     text = outcome["text"]
                     latency = self._latency_ms(msg)
@@ -345,7 +274,7 @@ class Conversation:
                     self._fail(mid, "turn_failed", outcome["text"])
                     return
                 try:
-                    await client.wait(sid, timeout=min(max(deadline - time.monotonic(), 0.2), 10.0))
+                    await adapter.wait_for_activity(sid, mid, timeout=min(max(deadline - time.monotonic(), 0.2), 10.0))
                 except EveCallError:
                     pass
                 await asyncio.sleep(0.3)
@@ -367,7 +296,7 @@ class Conversation:
         caller = self.registry.get(msg["from_sys"])
         if not caller:
             return False
-        client = self.registry.client_for(caller)
+        adapter = self.registry.adapter_for(caller)
         snippet = text if len(text) <= 4000 else text[:4000] + " …"
         note = (
             f"[eve-call] Eve@{msg['to_sys']} replied to your message "
@@ -376,11 +305,11 @@ class Conversation:
         )
         note_id = "msg_evn" + str(msg["id"])[-20:]
         try:
-            await client.synthetic(
+            await adapter.send(
                 caller_session, message_id=note_id, text=note,
                 description=f"Eve@{msg['to_sys']} replied",
                 metadata={"eve_call": {"kind": "reply_notify", "message_id": msg["id"]}},
-                delivery="steer", resume=True,
+                delivery="steer",
             )
         except EveCallError as e:
             self.hub.publish("notify.failed", message_id=msg["id"], error=e.code)
@@ -534,46 +463,27 @@ class Conversation:
         return out
 
     # -- per-line model selection -------------------------------------------
-    @staticmethod
-    def _parse_model_ref(canonical: str | None) -> dict | None:
-        """'provider/id[#variant]' -> Model.Ref dict ({providerID, id[, variant]})."""
-        if not canonical:
-            return None
-        base, _, variant = str(canonical).partition("#")
-        if "/" not in base:
-            return None
-        provider, mid = base.split("/", 1)
-        ref: dict = {"providerID": provider, "id": mid}
-        if variant:
-            ref["variant"] = variant
-        return ref
-
     async def list_models_for(self, system_id: str, query: str | None = None) -> dict:
-        """The model catalog of one system (fetched live from its OpenCode) + its current/default.
+        """The model catalog of one system (fetched live from its harness adapter) + current/default.
 
         `query` filters by case-insensitive substrings over name / provider / ref / variants."""
         system = self.registry.get(system_id)
         if not system:
             raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
-        client = self.registry.client_for(system)
-        models = await client.list_models()
-        default = None
+        adapter = self.registry.adapter_for(system)
+        models = await adapter.list_models()
         try:
-            default = await client.default_model()
+            default_ref = await adapter.default_model_ref()
         except EveCallError:
-            default = None
+            default_ref = None
         out = []
         for m in models:
-            if m.get("enabled") is False:
-                continue
-            pid = m.get("providerID") or ""
-            mid = m.get("id") or m.get("modelID") or ""
+            pid, mid = m.get("provider") or "", m.get("id") or ""
             if not pid or not mid:
                 continue
-            variants = [v.get("id") for v in (m.get("variants") or []) if isinstance(v, dict) and v.get("id")]
             out.append({
-                "ref": f"{pid}/{mid}", "id": mid, "provider": pid,
-                "name": m.get("name") or mid, "variants": variants,
+                "ref": m.get("ref") or f"{pid}/{mid}", "id": mid, "provider": pid,
+                "name": m.get("name") or mid, "variants": list(m.get("variants") or []),
             })
         total = len(out)
         q = (query or "").strip().lower()
@@ -583,84 +493,30 @@ class Conversation:
                 m for m in out
                 if all(p in f"{m['name']} {m['provider']} {m['ref']} {' '.join(m['variants'])}".lower() for p in parts)
             ]
-        default_ref = None
-        if isinstance(default, dict) and default.get("providerID") and (default.get("id") or default.get("modelID")):
-            default_ref = f"{default['providerID']}/{default.get('id') or default.get('modelID')}"
         return {"ok": True, "system": system_id, "current": system.get("model"),
                 "default": default_ref, "query": query or None, "total": total, "models": out}
-
-    async def _resolve_model(self, client, system_id: str, model: str | None, variant: str | None):
-        """Resolve user input ('provider/id', bare unique id, '#variant', 'default') against the catalog."""
-        name = (model or "").strip()
-        if name.lower() in ("", "default", "auto"):
-            return None, None
-        base = name
-        if "#" in base:
-            base, _, vpart = base.partition("#")
-            variant = variant or vpart
-        catalog = await client.list_models()
-        cands = []
-        for m in catalog:
-            if m.get("enabled") is False:
-                continue
-            mid = m.get("id") or m.get("modelID") or ""
-            prov = m.get("providerID") or ""
-            if "/" in base:
-                p, i = base.split("/", 1)
-                ok = prov == p and (mid == i or m.get("modelID") == i)
-            else:
-                ok = mid == base or m.get("modelID") == base
-            if ok:
-                cands.append(m)
-        if not cands:
-            raise EveCallError("unknown_model", f"'{name}' is not in {system_id}'s model catalog — call list_models first")
-        if len(cands) > 1:
-            refs = ", ".join(sorted({f"{c.get('providerID')}/{c.get('id') or c.get('modelID')}" for c in cands}))
-            raise EveCallError("ambiguous_model", f"'{name}' matches several models ({refs}) — use provider/id")
-        m = cands[0]
-        mid = m.get("id") or m.get("modelID")
-        prov = m.get("providerID")
-        v_ids = [v.get("id") for v in (m.get("variants") or []) if isinstance(v, dict) and v.get("id")]
-        if variant and variant not in v_ids:
-            raise EveCallError("bad_variant", f"'{variant}' is not a variant of {prov}/{mid} (variants: {', '.join(v_ids) or 'none'})")
-        ref: dict = {"providerID": prov, "id": mid}
-        if variant:
-            ref["variant"] = variant
-        canonical = f"{prov}/{mid}" + (f"#{variant}" if variant else "")
-        return ref, canonical
 
     async def set_line_model(self, system_id: str, model: str | None, variant: str | None = None) -> dict:
         """Set (or clear, with 'default') the model a line's Eve uses for Mother Sphere replies."""
         system = self.registry.get(system_id)
         if not system:
             return {"ok": False, "error": "unknown_system", "detail": f"no Eve registered for '{system_id}'"}
-        client = self.registry.client_for(system)
+        adapter = self.registry.adapter_for(system)
         try:
-            ref, canonical = await self._resolve_model(client, system_id, model, variant)
+            canonical, effective = await adapter.resolve_model(model, variant)
         except EveCallError as e:
             return error_payload(e)
 
         warnings: list[str] = []
-        if ref is None:
-            # reset to the instance default: apply that default to existing sessions and clear our setting
-            canonical = None
-            try:
-                default = await client.default_model()
-            except EveCallError as e:
-                default = None
-                warnings.append(f"could not read default model: {e.code}")
-            if isinstance(default, dict) and default.get("providerID") and default.get("id"):
-                ref = {"providerID": default["providerID"], "id": default["id"]}
-
         switched = 0
-        if ref is not None:
+        if effective:
             for th in self.store.list_threads_for_system(system_id):
                 col = "session_a" if th["system_a"] == system_id else "session_b"
                 sid = th.get(col)
                 if not sid:
                     continue
                 try:
-                    await client.switch_model(sid, ref)
+                    await adapter.switch_model(sid, effective)
                     switched += 1
                 except EveCallError as e:
                     if e.code == "session_missing":

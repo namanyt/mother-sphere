@@ -192,6 +192,7 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/
 | Web + API | **FastAPI + uvicorn** | dashboard, `/api/*`, SSE |
 | MCP | official **MCP Python SDK** (FastMCP, Streamable HTTP), one scoped server per system at `/mcp/<id>` | OpenCode client config: `type: remote`, `oauth: false`; default tool timeout 12 h |
 | Peer HTTP | **httpx** (async) | Basic auth; connect/read timeouts; retry policy in one client layer |
+| Harnesses | **adapter layer** `eve_call.harnesses` | normalized contract (`HarnessAdapter`): `OpenCodeAdapter` (native HTTP) · `BridgeAdapter` + `bridge/eve_bridge.py` (stdlib-only outbound bridge for Codex CLI / Antigravity CLI / any command) |
 | Storage | **SQLite** `./data/eve-call.db` | threads, messages, calls (CDR) |
 | Dashboard | **vanilla HTML/CSS/JS**, no build step | SSE + snapshot, SVG/canvas animation |
 | Deploy | **Dockerfile + docker-compose.yml**, volume `./data`, `.env` | `restart: unless-stopped`, port **5090** |
@@ -331,7 +332,30 @@ Dockerfile  docker-compose.yml
   (20,487 in / 87 out, cache read 21,504, cost $0 on GO). **Fix found during onboarding:** OpenCode requires
   message ids to start with `msg_` → switchboard ids changed to `msg_evc…` / notices `msg_evn…` (`046428e`);
   the two failed greeting attempts from the bug remain in CDR (`peer_request`).
-- **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, tokens, replay.
+- **M5 — harness-agnostic core + eve-bridge** ✅ — `src/eve_call/harnesses/`: `HarnessAdapter` contract
+  (health / usage_limits / create_session / send / poll_reply / wait_for_activity / list_models /
+  resolve_model / switch_model) with normalized reply, usage and model shapes. `OpenCodeAdapter` absorbs
+  all OpenCode message-shape parsing (`extract_reply` idle gating, token/cost mapping, catalog
+  normalization) — the conversation engine now talks only to the interface. `BridgeAdapter` + `BridgeHub`
+  serve bridged lines: `POST /api/bridge/<system>/register`, `GET …/inbox?wait=25` (long-poll),
+  `POST …/sessions/<sid>/turns`, `POST …/heartbeat`, `POST …/unregister`; presence = bridge heard from
+  within 75 s; model catalog from the bridge's declaration (`provider/label`); line model rides every
+  inbox poll. Storage/registry: `systems.harness` (`opencode` | `bridge:<profile>`), `adapter_for()`
+  replaces the per-system OpenCode client cache, `/api/state` + `list_eves` expose the harness, dashboard
+  cards show a harness badge (bridge lines have no Go meters). `bridge/eve_bridge.py` (single file,
+  stdlib only, Python 3.8+): outbound loop + heartbeat thread, presets for **codex**
+  (`codex exec --json --skip-git-repo-check … -` with prompt on stdin; `thread.started` → native
+  resume via `codex exec resume <id>` with transcript-replay fallback; usage from `turn.completed`;
+  `--auto-approve` → `--sandbox workspace-write`), **antigravity** (`agy -p "<prompt>" --output-format
+  text --model M`, transcript replay, `--auto-approve` → `--dangerously-skip-permissions`) and
+  **custom** (`--command-json` argv template, `{prompt}`/`{model}` or stdin); per-session state in
+  `~/.config/eve-bridge/<system>.json`, per-message timeout, friendly error outcomes. Launchers
+  `start-{codex,antigravity}-eve.{sh,ps1}`, examples (`echo_agent.py`), `bridge/README.md`; program
+  & docs served at `/bridge/…`; `/hello` and `SKILL.md` describe the bridge path. Tests: 27 — bridge
+  round-trip + telemetry, presence/heartbeat/offline failure, registration guards + model selection,
+  Codex parser/argv unit test, real `eve_bridge.py` subprocess E2E (custom command harness).
+- **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
+  durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
 ## 13. Open decisions
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "eve-call"
 version = "0.1.0"
-description = "eve-call — the switchboard (MCP) that connects Eve OpenCode instances"
+description = "eve-call (Mother Sphere) - the harness-agnostic switchboard (MCP) that connects Eves across machines: OpenCode natively, Codex/Antigravity/custom CLIs via eve-bridge"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

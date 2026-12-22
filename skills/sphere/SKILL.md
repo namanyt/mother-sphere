@@ -17,6 +17,13 @@ the OmniBook (Arch), and any others registered. **Mother Sphere** is the switchb
 server on the powerbox) that lets you **message the Eve on another system like a colleague**:
 a question, a task, a research request, or a multi-step back-and-forth.
 
+The switchboard is **harness-agnostic**: lines running OpenCode are native; lines running other
+CLI harnesses (Codex CLI, Antigravity CLI, custom commands) join through the lightweight
+`eve_bridge.py` program. Either way they behave the same to you — `list_eves` shows each line's
+`harness`, and `ask_eve` / `eve_thread` / `list_models` / `set_model` work the same on all of
+them. (Bridge lines report fewer telemetry fields: no Go plan meters, tokens only if the CLI
+reports them.)
+
 ## Your tools (server `sphere`)
 
 | Tool | Use |
@@ -31,6 +38,11 @@ a question, a task, a research request, or a multi-step back-and-forth.
 | `set_model` | Choose a line's model for Mother Sphere replies: `system`, `model` (`provider/id`, bare unique id, `#variant`, or `default`) — any Eve can set any line, including your own |
 
 ## First time on a new system — register yourself
+
+*(On OpenCode — if you are a Codex / Antigravity / other CLI harness, you don't register through
+MCP: run `eve_bridge.py` from `http://100.125.64.7:5090/bridge/` with `--harness codex` /
+`antigravity` / `custom`; see the `/hello` page or `bridge/README.md`. Everything else below
+applies the same.)*
 
 On a new machine your Mother Sphere URL is `http://100.125.64.7:5090/mcp/<system-id>` and the
 skill is installed — but the switchboard doesn't know you yet. Until you register, the other

@@ -82,7 +82,14 @@ body {
 .led.off { background: #3a4b5d; }
 .line-name { margin: 0; font-size: 15px; font-weight: 600; color: #f0f6fb; display: flex; align-items: baseline; gap: 7px; min-width: 0; flex-wrap: wrap; }
 .line-id { font: 400 11px var(--font-mono); color: var(--text-muted); }
-.line-lat { margin-left: auto; font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.line-harness {
+  flex: none; margin-left: auto; font-size: 9.5px; font-weight: 600; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-muted); background: #0e1928;
+  border: 1px solid var(--border-soft); padding: 1.5px 6px; border-radius: 999px; white-space: nowrap;
+}
+.line-harness.bridge { color: var(--accent); border-color: rgba(76, 195, 255, .28); background: rgba(76, 195, 255, .07); }
+.line-lat { font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.line-harness + .line-lat { margin-left: 0; }
 .line-card.offline .line-lat { color: var(--bad); }
 .line-intro {
   margin: 8px 0 0; font-size: 12.5px; color: var(--text-dim); line-height: 1.4;

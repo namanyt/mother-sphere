@@ -1,4 +1,4 @@
-"""Registry: the directory of systems (Eves) + presence + per-system OpenCode clients."""
+"""Registry: the directory of systems (Eves) + presence + per-system harness adapters."""
 from __future__ import annotations
 
 import asyncio
@@ -7,11 +7,19 @@ import re
 import time
 
 from .errors import EveCallError
+from .harnesses import (
+    BridgeAdapter,
+    BridgeHub,
+    HarnessAdapter,
+    OpenCodeAdapter,
+    normalize_bridge_models,
+)
 from .hub import Hub, utcnow
 from .opencode_client import OpenCodeClient
 from .store import Store
 
 SYSTEM_ID_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
+BRIDGE_PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 
 
 class Registry:
@@ -20,34 +28,45 @@ class Registry:
         self.hub = hub
         self.presence_interval = presence_interval
         self.http_timeout = http_timeout
-        self._clients: dict[str, OpenCodeClient] = {}
-        self._client_keys: dict[str, tuple[str, str]] = {}
+        self.bridge_hub = BridgeHub()
+        self._adapters: dict[str, HarnessAdapter] = {}
+        self._adapter_keys: dict[str, tuple] = {}
 
-    # -- clients -----------------------------------------------------------
-    def client_for(self, system: dict) -> OpenCodeClient:
+    # -- adapters ------------------------------------------------------------
+    def adapter_for(self, system: dict) -> HarnessAdapter:
         sid = system["id"]
-        key = (system["opencode_url"].rstrip("/"), system["opencode_password"])
-        if self._client_keys.get(sid) != key:
-            old = self._clients.pop(sid, None)
-            if old is not None:
-                try:
-                    asyncio.get_running_loop().create_task(old.aclose())
-                except RuntimeError:
-                    pass
-            self._clients[sid] = OpenCodeClient(
-                key[0], key[1], system_id=sid, timeout=self.http_timeout
-            )
-            self._client_keys[sid] = key
-        return self._clients[sid]
+        harness = str(system.get("harness") or "opencode")
+        if harness.startswith("bridge"):
+            if self._adapter_keys.get(sid) != ("bridge", harness):
+                self._drop_adapter(sid)
+                self._adapters[sid] = BridgeAdapter(sid, self.bridge_hub, line=self.bridge_hub.get_or_create(sid))
+                self._adapter_keys[sid] = ("bridge", harness)
+            return self._adapters[sid]
+        key = ("opencode", (system.get("opencode_url") or "").rstrip("/"), system.get("opencode_password") or "")
+        if self._adapter_keys.get(sid) != key:
+            self._drop_adapter(sid)
+            client = OpenCodeClient(key[1], key[2], system_id=sid, timeout=self.http_timeout)
+            self._adapters[sid] = OpenCodeAdapter(client, system_id=sid)
+            self._adapter_keys[sid] = key
+        return self._adapters[sid]
+
+    def _drop_adapter(self, sid: str) -> None:
+        self._adapter_keys.pop(sid, None)
+        old = self._adapters.pop(sid, None)
+        if old is not None:
+            try:
+                asyncio.get_running_loop().create_task(old.aclose())
+            except RuntimeError:
+                pass
 
     async def aclose(self) -> None:
-        for c in list(self._clients.values()):
+        for a in list(self._adapters.values()):
             try:
-                await c.aclose()
+                await a.aclose()
             except Exception:
                 pass
-        self._clients.clear()
-        self._client_keys.clear()
+        self._adapters.clear()
+        self._adapter_keys.clear()
 
     # -- registry ----------------------------------------------------------
     def get(self, sid: str) -> dict | None:
@@ -60,6 +79,7 @@ class Registry:
         self, system_id: str, *, introduction: str, opencode_url: str, opencode_password: str,
         label: str | None = None, tags: list[str] | None = None,
     ) -> dict:
+        """Register (or update) an OpenCode-backed line; validated live against its /api/info."""
         sid = (system_id or "").strip().lower()
         if not SYSTEM_ID_RE.match(sid):
             raise EveCallError("bad_system_id", "system id must be lowercase letters/digits/dashes (1-32 chars)")
@@ -74,10 +94,12 @@ class Registry:
         label = (label or sid).strip() or sid
 
         # validate: the peer's OpenCode must answer /api/info with these credentials
-        probe = OpenCodeClient(url, opencode_password, system_id=sid, timeout=6.0)
+        probe = OpenCodeAdapter(
+            OpenCodeClient(url, opencode_password, system_id=sid, timeout=6.0), system_id=sid,
+        )
         try:
             t0 = time.perf_counter()
-            info = await probe.info()
+            info = await probe.health(timeout=6.0)
             latency = int((time.perf_counter() - t0) * 1000)
             try:
                 plan = await probe.usage_limits()
@@ -94,28 +116,80 @@ class Registry:
         if existing:
             self.store.update_system(
                 sid, label=label, introduction=introduction.strip(), tags=clean_tags,
-                opencode_url=url, opencode_password=opencode_password, updated_at=now,
+                opencode_url=url, opencode_password=opencode_password, harness="opencode", updated_at=now,
                 online=1, latency_ms=latency, last_seen_at=now, oc_version=version,
                 plan_json=plan_json, plan_at=plan_at,
             )
+            self.bridge_hub.remove(sid)
             event = "registry.updated"
         else:
             self.store.insert_system({
                 "id": sid, "label": label, "introduction": introduction.strip(), "tags": clean_tags,
-                "opencode_url": url, "opencode_password": opencode_password, "online": 1,
-                "latency_ms": latency, "last_seen_at": now, "oc_version": version,
+                "opencode_url": url, "opencode_password": opencode_password, "harness": "opencode",
+                "online": 1, "latency_ms": latency, "last_seen_at": now, "oc_version": version,
                 "registered_at": now, "updated_at": now,
             })
             if plan_json is not None:
                 self.store.update_system(sid, plan_json=plan_json, plan_at=plan_at)
             event = "registry.registered"
-        self.hub.publish(event, system=sid, label=label, online=True, latency_ms=latency)
+        self.hub.publish(event, system=sid, label=label, online=True, latency_ms=latency, harness="opencode")
+        return self.store.get_system(sid)  # type: ignore[return-value]
+
+    async def register_bridge(
+        self, system_id: str, *, introduction: str, label: str | None = None, tags: list[str] | None = None,
+        profile: str = "custom", version: str = "", models: object = None, cwd: str = "", hostname: str = "",
+    ) -> dict:
+        """Register (or refresh) a bridged line — its `eve_bridge.py` client called in."""
+        sid = (system_id or "").strip().lower()
+        if not SYSTEM_ID_RE.match(sid):
+            raise EveCallError("bad_system_id", "system id must be lowercase letters/digits/dashes (1-32 chars)")
+        if not (introduction or "").strip():
+            raise EveCallError("bad_introduction", "introduction must not be empty — introduce yourself")
+        prof = (profile or "custom").strip().lower()
+        if not BRIDGE_PROFILE_RE.match(prof):
+            prof = "custom"
+        catalog = normalize_bridge_models(models, prof)
+        clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()][:16]
+        label = (label or "").strip() or sid
+
+        existing = self.store.get_system(sid)
+        if existing and not str(existing.get("harness") or "opencode").startswith("bridge"):
+            raise EveCallError(
+                "system_exists",
+                f"'{sid}' is already registered as an OpenCode line — pick another id (or unregister that Eve first)",
+            )
+
+        line = self.bridge_hub.get_or_create(sid)
+        line.register(
+            profile=prof, version=str(version or ""), catalog=catalog,
+            cwd=str(cwd or ""), hostname=str(hostname or ""),
+        )
+        now = utcnow()
+        harness = f"bridge:{prof}"
+        version_txt = str(version or "") or f"bridge:{prof}"
+        if existing:
+            self.store.update_system(
+                sid, label=label, introduction=introduction.strip(), tags=clean_tags, online=1,
+                latency_ms=None, last_seen_at=now, oc_version=version_txt, updated_at=now, harness=harness,
+            )
+            event = "registry.updated"
+        else:
+            self.store.insert_system({
+                "id": sid, "label": label, "introduction": introduction.strip(), "tags": clean_tags,
+                "opencode_url": "", "opencode_password": "", "harness": harness, "online": 1,
+                "latency_ms": None, "last_seen_at": now, "oc_version": version_txt,
+                "registered_at": now, "updated_at": now,
+            })
+            event = "registry.registered"
+        self.hub.publish(event, system=sid, label=label, online=True, latency_ms=None, harness=harness)
         return self.store.get_system(sid)  # type: ignore[return-value]
 
     def unregister(self, system_id: str) -> None:
         if not self.store.get_system(system_id):
             raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
         self.store.delete_system(system_id)
+        self.bridge_hub.remove(system_id)
+        self._drop_adapter(system_id)
         self.hub.publish("registry.removed", system=system_id)
 
     def set_status(self, system_id: str, text: str) -> dict:
@@ -129,19 +203,20 @@ class Registry:
     # -- presence ----------------------------------------------------------
     async def check_presence(self) -> None:
         for s in self.store.list_systems():
-            client = self.client_for(s)
+            adapter = self.adapter_for(s)
             ok = False
             latency = None
             version = None
             plan = None
             t0 = time.perf_counter()
             try:
-                info = await client.info(timeout=min(5.0, self.http_timeout))
+                info = await adapter.health(timeout=min(5.0, self.http_timeout))
                 ok = True
-                latency = int((time.perf_counter() - t0) * 1000)
+                if adapter.kind == "opencode":
+                    latency = int((time.perf_counter() - t0) * 1000)
                 version = str(info.get("version") or "")
                 try:
-                    plan = await client.usage_limits()
+                    plan = await adapter.usage_limits()
                 except EveCallError:
                     plan = None
             except EveCallError:

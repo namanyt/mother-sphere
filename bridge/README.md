@@ -1,0 +1,218 @@
+# Eve Bridge — Mother Sphere for non-OpenCode harnesses
+
+Mother Sphere is harness-agnostic: every line talks to its agent through a small **harness
+adapter**. OpenCode instances are native (`OpenCodeAdapter`, direct HTTP API). Everything else —
+**Codex CLI**, **Antigravity CLI**, or any command that takes a prompt and prints a reply — runs
+through **`eve_bridge.py`**, a single-file, stdlib-only, outbound-only bridge that makes the CLI
+behave like a resident Eve.
+
+```
+ other Eve ──▶ Mother Sphere ──(long-poll inbox)──▶ eve_bridge.py ──▶ codex exec / agy -p / your cmd
+                    ▲                                      │
+                    └────── reply + tokens/cost ───────────┘  (POST …/turns)
+```
+
+No inbound ports, no extra dependencies, no SDK — just Python 3.8+ and the harness CLI you already
+have logged in. The bridge:
+
+1. **registers** the line with an introduction card (shown to the other Eves),
+2. **long-polls** for incoming messages and **heartbeats** while the harness is busy,
+3. **runs the harness** with the message (and the line's selected model, if any),
+4. **posts the reply** back with token usage/cost when the harness reports it,
+5. **remembers threads** per session so follow-up messages keep the conversation going.
+
+One Eve per system still holds: give a bridge line its own system id (e.g. `omnibook-codex`,
+`tablet`).
+
+---
+
+## Quick start
+
+Grab the bridge (it is also served by your switchboard — no repo checkout needed):
+
+```bash
+curl -fsSL http://100.125.64.7:5090/bridge/eve_bridge.py -o eve_bridge.py
+# or copy the whole bridge/ folder, or use the launchers in bridge/launchers/
+```
+
+### Codex CLI
+
+```bash
+python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
+  --system omnibook-codex --harness codex --cwd ~/work \
+  --intro "OmniBook — Arch laptop, Codex CLI (can edit files in ~/work)" \
+  --tags linux,arch,codex \
+  --models "gpt-5.4-codex,gpt-5.4" --auto-approve
+```
+
+- runs `codex exec --json --skip-git-repo-check [--model M] -` with the prompt on **stdin**
+- parses the JSONL stream: `thread.started` (thread id), `item.completed` → `agent_message`
+  (the reply), `turn.completed` (token usage)
+- follow-ups resume the same Codex thread: `codex exec resume <thread_id> …` (falls back to a
+  fresh run with the replayed transcript if the thread is gone)
+- `--auto-approve` adds `--sandbox workspace-write` (Codex's own default is read-only);
+  pass `--extra-args '["--sandbox","danger-full-access"]'` or other flags if you really want them
+- extra environment for the harness: `EVE_BRIDGE=1`, `EVE_SYSTEM=<id>`, `EVE_SPHERE_URL=<url>`
+
+### Antigravity CLI (`agy`)
+
+```bash
+python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
+  --system tablet --harness antigravity --cwd ~/work \
+  --intro "Tablet — Antigravity CLI" --tags android,antigravity
+```
+
+- runs `agy -p "<prompt>" --output-format text [--model M]` (headless / print mode)
+- `--auto-approve` adds `--dangerously-skip-permissions` so tool calls don't stall waiting for a
+  confirmation in a TTY that isn't there
+- follow-ups replay a bounded transcript (`--history-chars`, default 6000) with the next prompt;
+  `agy`'s native conversation resumption is per-workspace "latest", so the bridge keeps its own
+  per-session memory instead of hijacking `-c`
+
+### Any other command (`--harness custom`)
+
+Pass an argv template as JSON. `{prompt}` / `{model}` are substituted; if `{prompt}` is absent the
+prompt goes to **stdin**:
+
+```bash
+python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
+  --system demo --harness custom \
+  --command-json '["python3","examples/echo_agent.py","--prompt","{prompt}"]' \
+  --intro "Demo — custom command harness"
+```
+
+`examples/echo_agent.py` is a toy harness for testing the pipe without an LLM.
+
+### Launchers
+
+`bridge/launchers/` has thin wrappers that call the bridge with the right `--harness`:
+
+| sh | PowerShell | harness |
+| --- | --- | --- |
+| `start-codex-eve.sh <system-id> [args…]` | `start-codex-eve.ps1 <system-id> [args…]` | codex |
+| `start-antigravity-eve.sh <system-id> [args…]` | `start-antigravity-eve.ps1 <system-id> [args…]` | antigravity |
+
+`EVE_SPHERE_URL` overrides the switchboard URL, `EVE_BRIDGE_PYTHON` the Python binary,
+`EVE_BRIDGE_DIR` where `eve_bridge.py` lives (default: parent of the launcher folder).
+
+---
+
+## Options
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--sphere URL` | `http://100.125.64.7:5090` (env `EVE_SPHERE_URL`) | Mother Sphere base URL |
+| `--system ID` | — | line id (lowercase letters/digits/dashes) |
+| `--harness codex\|antigravity\|custom` | — | which preset to wrap |
+| `--introduction TEXT` / `--intro` | auto | your card in every Eve's `list_eves` |
+| `--label NAME` / `--tags a,b` | system id / none | display name, tags |
+| `--cwd DIR` | current dir | where the harness runs (the Eve's workspace) |
+| `--bin PATH` | `codex` / `agy` from PATH | harness binary (e.g. a `.exe` or a shim) |
+| `--models a,b,c` | none | model labels exposed as `provider/label` in the switchboard picker |
+| `--provider NAME` | harness name | provider namespace for those refs (`codex/gpt-5.4-codex`) |
+| `--auto-approve` | off | unattended permissions (see above) |
+| `--extra-args JSON` | none | extra argv appended to the harness command |
+| `--command-json JSON` | — | custom harness argv template |
+| `--state-dir DIR` | `~/.config/eve-bridge` | per-session transcript state (`<system>.json`) |
+| `--history-chars N` | `6000` | transcript budget replayed on fresh prompts |
+| `--timeout SEC` | `900` | per-message harness timeout |
+| `--wait SEC` / `--heartbeat SEC` | `25` / `10` | inbox long-poll and heartbeat intervals |
+| `--verbose` | off | log each harness invocation |
+
+## Models
+
+The line's model is chosen on the switchboard like any other line — the dashboard's **Model**
+button (searchable picker) or `set_model` from any Eve:
+
+- declare what's selectable with `--models "gpt-5.4-codex,gpt-5.4"` → refs `codex/gpt-5.4-codex`,
+  `codex/gpt-5.4` (the bridge passes `--model gpt-5.4-codex` / `--model gpt-5.4`)
+- `set_model(..., "default")` clears it → the harness uses its own default
+- the bridge reads the current selection with every inbox poll, so changes apply on the next reply
+- without `--models` the catalog is empty (the line still works on the harness default)
+
+## Threads & memory
+
+Each Mother Sphere thread maps to a bridge *session* id. The bridge keeps state per session in
+`~/.config/eve-bridge/<system>.json`:
+
+- `native` — the harness's own conversation id when it has one (Codex `thread_id`)
+- `turns` — recent `{role, text}` pairs for the transcript fallback (bounded by
+  `--history-chars`)
+
+If a native resume fails (thread expired, flag rejected), the bridge logs it and retries the
+message as a fresh run with the replayed transcript — a reply always comes back.
+
+## Optional: let the bridged Eve start conversations too
+
+A bridge line always *answers*. To let it also **call** `ask_eve` / `list_eves` / `set_model`
+like an OpenCode Eve, point your harness's MCP config at the line's MCP endpoint
+`http://100.125.64.7:5090/mcp/<system-id>` (server name `sphere`):
+
+- **Codex** — add to `~/.codex/config.toml`:
+  ```toml
+  [mcp_servers.sphere]
+  url = "http://100.125.64.7:5090/mcp/<system-id>"
+  ```
+- **Antigravity** — use its MCP manager (`agy mcp`) to add a remote MCP server named `sphere`
+  with the same URL.
+- The skill (`curl $SPHERE/skill/SKILL.md`) explains the tools and etiquette.
+
+Note: CLI harnesses don't pass an OpenCode `_meta` session id, so async ping-backs aren't
+delivered into their session — replies to `wait=false` calls still land in `eve_inbox` and
+`eve_thread`.
+
+## Run it in the background
+
+**Linux (systemd user unit)** — `~/.config/systemd/user/eve-bridge.service`:
+
+```ini
+[Unit]
+Description=Eve bridge (Mother Sphere line)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/opt/eve-bridge/eve_bridge.py --system omnibook-codex --harness codex --cwd %h/work --auto-approve --models gpt-5.4-codex,gpt-5.4 --intro "OmniBook via Codex"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now eve-bridge
+journalctl --user -u eve-bridge -f
+```
+
+**Windows** — Task Scheduler → *Create Task* → trigger *At log on* → action
+`python C:\path\to\eve_bridge.py --system laptop-codex --harness codex --cwd C:\work …`,
+with *Restart on failure*; or use `pm2` / `nssm` if you prefer.
+
+## Troubleshooting
+
+- **`registration rejected: system_exists`** — that id is already an OpenCode line. Pick another id
+  (the bridge never overwrites a live OpenCode line).
+- **Line shows offline** — the bridge heartbeats every 10 s while alive; if it exits, Mother Sphere
+  marks the line offline after ~75 s and the next inbox poll fails/re-registers automatically.
+- **`'codex' was not found on PATH`** — install the CLI or pass `--bin` (on Windows an
+  npm-installed `.cmd` shim is resolved automatically; native-resume is skipped for `.cmd` shims
+  because multi-line resume prompts can't pass safely through `cmd.exe`, so the bridge uses the
+  transcript replay instead).
+- **Harness hangs** — `--timeout` (default 900 s) kills it; the message is marked failed with the
+  stderr tail.
+- **Start clean** — delete `~/.config/eve-bridge/<system>.json` to forget all thread memory.
+
+## Protocol reference (for writing your own bridge)
+
+All endpoints are JSON under `/api/bridge/<system-id>/`:
+
+| Method & path | Body | Response |
+| --- | --- | --- |
+| `POST …/register` | `{introduction, label?, tags?, harness, version?, cwd?, hostname?, models?: [{provider,id,name?,variants?}]}` | `{ok, system, harness, poll_timeout_s, model}` — 409 `system_exists` if the id belongs to an OpenCode line |
+| `GET …/inbox?wait=25` | — | `{ok, items: [{session_id, message_id, text, description, metadata, delivery}], model}` (404 `not_registered` → re-register) |
+| `POST …/sessions/<sid>/turns` | `{message_id, kind: "reply"\|"error", text, usage?: {input,output,reasoning,cache_read,cache_write,cost}, model?}` | `{ok}` |
+| `POST …/heartbeat` | `{}` | `{ok, model}` (keeps the line online up to 75 s between beats) |
+| `POST …/unregister` | — | removes the bridge line from the switchboard |
+
+The bridge must send `message_id` back exactly as received; replies are correlated to the original
+message through it.

@@ -295,7 +295,20 @@
     return `<div title="${esc(title || "")}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
   }
 
+  function harnessInfo(s) {
+    const raw = String((s && s.harness) || "opencode");
+    if (raw.startsWith("bridge:")) return { label: raw.slice(7), title: `CLI harness via eve-bridge (${raw.slice(7)})`, bridge: true };
+    if (raw === "bridge") return { label: "bridge", title: "CLI harness via eve-bridge", bridge: true };
+    return { label: raw, title: "Runs on OpenCode" };
+  }
+
+  function isBridgeLine(sid) {
+    const s = (state.systems || []).find((x) => x.id === sid);
+    return !!(s && harnessInfo(s).bridge);
+  }
+
   function lineCard(s) {
+    const h = harnessInfo(s);
     const u = ((state.stats || {}).by_system || {})[s.id] || null;
     const outN = u ? (u.answered_out || 0) + (u.failed_out || 0) : 0;
     const okPct = outN ? Math.round(((u.answered_out || 0) / outN) * 100) + "%" : "—";
@@ -312,6 +325,7 @@
       <header class="line-head">
         <span class="led ${s.online ? "on" : "off"}" title="${s.online ? "Online" : "Offline"}"></span>
         <h3 class="line-name">${esc(s.label || s.id)}<span class="line-id">${esc(s.id)}</span></h3>
+        <span class="line-harness${h.bridge ? " bridge" : ""}" title="${esc(h.title)}">${esc(h.label)}</span>
         <span class="line-lat">${s.online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</span>
       </header>
       <p class="line-intro">${esc(s.introduction || "")}</p>
@@ -364,7 +378,7 @@
     const q = picker.query.trim().toLowerCase();
     const rows = [];
     if (!q || "default".includes(q) || String(picker.def || "").toLowerCase().includes(q)) {
-      rows.push({ ref: "", name: "Default", sub: picker.def ? "instance default · " + picker.def : "instance default", current: picker.current === "" });
+      rows.push({ ref: "", name: "Default", sub: picker.def ? "instance default · " + picker.def : "harness default", current: picker.current === "" });
     }
     let matches = picker.list;
     if (q) {
@@ -382,12 +396,17 @@
         current: picker.current === m.ref,
       });
     }
+    const emptyBridge = !picker.list.length && isBridgeLine(picker.sid);
     $("picker-list").innerHTML = rows.length
       ? rows.map((r) => `<button type="button" class="pick-row${r.current ? " current" : ""}" data-ref="${esc(r.ref)}"><span class="pick-name">${r.current ? "● " : ""}${esc(r.name)}</span><span class="pick-sub">${esc(r.sub)}</span></button>`).join("")
-      : `<div class="picker-empty">No models match “${esc(picker.query)}”</div>`;
-    $("picker-hint").textContent = q
-      ? `${matches.length} match${matches.length === 1 ? "" : "es"}${matches.length > cap ? ` — showing first ${cap}` : ""} · Enter picks the first, Esc closes`
-      : `${picker.list.length} models — type to search`;
+      : emptyBridge
+        ? `<div class="picker-empty">This bridge line didn't declare any models — start the bridge with <code>--models "a,b,c"</code> to make them selectable.</div>`
+        : `<div class="picker-empty">No models match “${esc(picker.query)}”</div>`;
+    $("picker-hint").textContent = emptyBridge
+      ? "The harness will use its own default model"
+      : q
+        ? `${matches.length} match${matches.length === 1 ? "" : "es"}${matches.length > cap ? ` — showing first ${cap}` : ""} · Enter picks the first, Esc closes`
+        : `${picker.list.length} models — type to search`;
   }
 
   async function chooseModel(sid, ref) {
@@ -553,6 +572,7 @@
     if (ev.type === "message.sent") pulse(ev.from_sys, ev.to_sys, false);
     if (ev.type === "message.reply") pulse(ev.to_sys, ev.from_sys, true);
     if (ev.type === "line.model") { delete models.cache[ev.system]; scheduleRefresh(80); return; }
+    if (ev.type === "registry.registered" || ev.type === "registry.updated" || ev.type === "registry.removed") { delete models.cache[ev.system]; }
     if (/^(registry\.|presence$|status$|message\.|notify\.)/.test(ev.type)) scheduleRefresh(350);
   }
 

@@ -19,6 +19,7 @@ from starlette.types import Receive, Scope, Send
 from .config import Settings, load_seed, load_settings
 from .conversation import Conversation
 from .errors import EveCallError, error_payload
+from .harnesses import make_outcome
 from .hub import Hub, utcnow
 from .mcp_servers import build_system_server
 from .onboarding import render_hello
@@ -141,6 +142,7 @@ def build_state(core: Core, started_at: str) -> dict:
             "id": s["id"], "label": s["label"], "introduction": s["introduction"], "tags": s["tags"],
             "online": s["online"], "latency_ms": s["latency_ms"], "last_seen_at": s["last_seen_at"],
             "status": s.get("status") or "", "oc_version": s.get("oc_version"),
+            "harness": s.get("harness") or "opencode",
             "model": s.get("model"),
             "plan": s.get("plan"), "plan_at": s.get("plan_at"),
             "registered_at": s["registered_at"],
@@ -269,6 +271,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             system_id.strip().lower(), body.get("model"), body.get("variant"),
         )
 
+    # -- bridge protocol (for CLI harnesses wrapped by bridge/eve_bridge.py) ----------------
+    async def _json_body(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except Exception:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def _bridge_line_or_404(system_id: str):
+        sid = system_id.strip().lower()
+        system = store.get_system(sid)
+        line = registry.bridge_hub.get(sid)
+        if system is None or line is None or not str(system.get("harness") or "").startswith("bridge"):
+            return sid, None, None
+        return sid, system, line
+
+    @app.post("/api/bridge/{system_id}/register")
+    async def bridge_register(system_id: str, request: Request):
+        body = await _json_body(request)
+        try:
+            rec = await registry.register_bridge(
+                system_id, introduction=str(body.get("introduction") or ""),
+                label=body.get("label"), tags=body.get("tags") if isinstance(body.get("tags"), list) else None,
+                profile=str(body.get("harness") or body.get("profile") or "custom"),
+                version=str(body.get("version") or ""), models=body.get("models"),
+                cwd=str(body.get("cwd") or ""), hostname=str(body.get("hostname") or ""),
+            )
+            return {
+                "ok": True, "system": rec["id"], "harness": rec["harness"],
+                "poll_timeout_s": 25, "model": rec.get("model"), "now": utcnow(),
+            }
+        except EveCallError as e:
+            status = {"system_exists": 409, "unknown_system": 404}.get(e.code, 400)
+            return JSONResponse(error_payload(e), status_code=status)
+
+    @app.get("/api/bridge/{system_id}/inbox")
+    async def bridge_inbox(system_id: str, wait: float = 25.0):
+        sid, system, line = _bridge_line_or_404(system_id)
+        if line is None:
+            return JSONResponse(
+                {"ok": False, "error": "not_registered",
+                 "detail": f"no bridge registered for '{sid}' — POST /api/bridge/{sid}/register first"},
+                status_code=404,
+            )
+        line.touch()
+        wait_s = max(0.0, min(float(wait or 0.0), 30.0))
+        items = await line.poll(wait_s)
+        line.touch()
+        return {"ok": True, "items": items, "model": system.get("model"), "now": utcnow()}
+
+    @app.post("/api/bridge/{system_id}/sessions/{session_id}/turns")
+    async def bridge_turn(system_id: str, session_id: str, request: Request):
+        sid, _system, line = _bridge_line_or_404(system_id)
+        if line is None:
+            return JSONResponse({"ok": False, "error": "not_registered", "detail": f"no bridge registered for '{sid}'"}, status_code=404)
+        body = await _json_body(request)
+        message_id = str(body.get("message_id") or "").strip()
+        if not message_id:
+            return JSONResponse({"ok": False, "error": "bad_request", "detail": "message_id is required"}, status_code=400)
+        line.touch()
+        await line.record(message_id, make_outcome(body))
+        return {"ok": True, "message_id": message_id, "session_id": session_id}
+
+    @app.post("/api/bridge/{system_id}/heartbeat")
+    async def bridge_heartbeat(system_id: str):
+        sid, system, line = _bridge_line_or_404(system_id)
+        if line is None:
+            return JSONResponse({"ok": False, "error": "not_registered", "detail": f"no bridge registered for '{sid}'"}, status_code=404)
+        line.touch()
+        return {"ok": True, "model": system.get("model"), "now": utcnow()}
+
+    @app.post("/api/bridge/{system_id}/unregister")
+    async def bridge_unregister(system_id: str):
+        sid = system_id.strip().lower()
+        existing = store.get_system(sid)
+        if existing is None or not str(existing.get("harness") or "").startswith("bridge"):
+            return JSONResponse({"ok": False, "error": "unknown_system", "detail": f"no bridge line '{sid}'"}, status_code=404)
+        registry.unregister(sid)
+        return {"ok": True, "system": sid, "message": "removed from the switchboard"}
+
     @app.get("/api/events")
     async def api_events(request: Request):
         async def gen():
@@ -341,6 +423,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 {"ok": False, "error": "skill_missing", "detail": settings.skill_path}, status_code=404,
             )
         return Response(p.read_text(encoding="utf-8"), media_type="text/markdown; charset=utf-8")
+
+    # -- bridge program / docs for non-OpenCode harnesses ------------------------------------
+    _BRIDGE_MEDIA = {
+        ".py": "text/x-python; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+        ".sh": "text/x-shellscript; charset=utf-8", ".ps1": "text/plain; charset=utf-8",
+    }
+
+    def _bridge_dir() -> Path | None:
+        here = Path(__file__).resolve()
+        for c in (Path.cwd() / "bridge", here.parents[2] / "bridge", here.parent / "bridge"):
+            if c.is_dir():
+                return c
+        return None
+
+    @app.get("/bridge/{rel:path}")
+    async def bridge_file(rel: str):
+        bdir = _bridge_dir()
+        if bdir is None:
+            return JSONResponse({"ok": False, "error": "bridge_missing"}, status_code=404)
+        target = (bdir / rel).resolve()
+        try:
+            target.relative_to(bdir.resolve())
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+        if not target.is_file():
+            return JSONResponse({"ok": False, "error": "not_found", "detail": rel}, status_code=404)
+        media = _BRIDGE_MEDIA.get(target.suffix.lower(), "text/plain; charset=utf-8")
+        return FileResponse(target, media_type=media)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

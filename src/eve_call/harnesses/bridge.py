@@ -1,0 +1,229 @@
+"""Bridge harness adapter: lines whose agent runs as a tiny outbound client (``eve_bridge.py``).
+
+CLI harnesses (Codex, Antigravity, …) don't stay resident as a server. The bridge program on that
+machine holds a long-poll to the switchboard: messages are queued for it, it runs the harness CLI,
+and posts the turn outcome back. Everything here is the server side of that protocol:
+
+- outbound work queue per line (long-polled by the bridge)
+- turn outcomes posted back by the bridge, keyed by switchboard message id
+- presence = a bridge was heard from recently (registration / inbox poll / heartbeat / turns)
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+
+from ..errors import EveCallError
+from ..hub import utcnow
+from .base import HarnessAdapter
+
+BRIDGE_TTL_S = 75.0
+_OUTCOME_KEYS = ("input", "output", "reasoning", "cache_read", "cache_write", "cost")
+
+
+class BridgeLine:
+    """In-memory state for one bridged line (queue out to the bridge, outcomes back)."""
+
+    def __init__(self, system_id: str):
+        self.system_id = system_id
+        self.profile = "custom"
+        self.version = ""
+        self.catalog: list[dict] = []
+        self.cwd = ""
+        self.hostname = ""
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.outcomes: dict[str, dict] = {}
+        self.cond = asyncio.Condition()
+        self.registered_at = utcnow()
+        self.last_seen = 0.0
+
+    def register(self, *, profile: str, version: str, catalog: list[dict], cwd: str = "", hostname: str = "") -> None:
+        self.profile = profile or "custom"
+        self.version = version or ""
+        self.catalog = catalog or []
+        self.cwd = cwd or ""
+        self.hostname = hostname or ""
+        self.registered_at = utcnow()
+        self.touch()
+
+    def touch(self) -> None:
+        self.last_seen = time.monotonic()
+
+    def connected(self, ttl: float = BRIDGE_TTL_S) -> bool:
+        return self.last_seen > 0 and (time.monotonic() - self.last_seen) <= ttl
+
+    async def poll(self, wait_s: float) -> list[dict]:
+        """Long-poll for queued work items (drains everything currently waiting)."""
+        items: list[dict] = []
+        if wait_s > 0 and self.queue.empty():
+            try:
+                items.append(await asyncio.wait_for(self.queue.get(), timeout=wait_s))
+            except asyncio.TimeoutError:
+                return []
+        while True:
+            try:
+                items.append(self.queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        return items
+
+    async def record(self, message_id: str, outcome: dict) -> None:
+        self.outcomes[message_id] = outcome
+        while len(self.outcomes) > 200:
+            self.outcomes.pop(next(iter(self.outcomes)))
+        async with self.cond:
+            self.cond.notify_all()
+
+
+class BridgeHub:
+    """All bridged lines in this server process. Links are ephemeral: bridges re-register."""
+
+    def __init__(self):
+        self.lines: dict[str, BridgeLine] = {}
+
+    def get(self, system_id: str) -> BridgeLine | None:
+        return self.lines.get(system_id)
+
+    def get_or_create(self, system_id: str) -> BridgeLine:
+        line = self.lines.get(system_id)
+        if line is None:
+            line = BridgeLine(system_id)
+            self.lines[system_id] = line
+        return line
+
+    def remove(self, system_id: str) -> None:
+        self.lines.pop(system_id, None)
+
+
+def normalize_bridge_models(raw: object, profile: str) -> list[dict]:
+    """Sanitize the catalog a bridge declares at registration -> the normalized catalog shape."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw[:500]:
+        if not isinstance(item, dict):
+            continue
+        provider = str(item.get("provider") or profile or "bridge").strip() or "bridge"
+        mid = str(item.get("id") or "").strip()
+        ref = str(item.get("ref") or "").strip()
+        if not mid and "/" in ref:
+            provider, mid = ref.split("/", 1)
+        if not mid:
+            continue
+        ref = f"{provider}/{mid}"
+        if ref in seen:
+            continue
+        seen.add(ref)
+        variants: list[str] = []
+        for v in (item.get("variants") or []):
+            if isinstance(v, dict) and v.get("id"):
+                variants.append(str(v["id"]))
+            elif isinstance(v, str) and v:
+                variants.append(v)
+        out.append({
+            "ref": ref, "id": mid, "provider": provider,
+            "name": str(item.get("name") or mid), "variants": variants,
+        })
+    return out
+
+
+class BridgeAdapter(HarnessAdapter):
+    kind = "bridge"
+
+    def __init__(self, system_id: str, hub: BridgeHub, line: BridgeLine | None = None):
+        super().__init__(system_id)
+        self.hub = hub
+        self.line = line or hub.get_or_create(system_id)
+
+    # -- presence / plan usage ------------------------------------------------
+    async def health(self, timeout: float | None = None) -> dict:
+        if not self.line.connected():
+            raise EveCallError("peer_offline", f"{self._label}'s bridge is not connected")
+        return {"version": self.line.version or f"bridge:{self.line.profile}", "profile": self.line.profile}
+
+    # -- conversation ---------------------------------------------------------
+    async def create_session(self, *, title: str, metadata: dict | None = None, model: str | None = None) -> str:
+        # The bridge keeps its harness-native session (Codex thread / transcript) keyed by this id.
+        return "brs_" + uuid.uuid4().hex[:14]
+
+    async def send(
+        self, session_id: str, *, message_id: str, text: str, description: str,
+        metadata: dict, delivery: str = "steer",
+    ) -> None:
+        if not self.line.connected():
+            raise EveCallError(
+                "peer_offline",
+                f"{self._label} is not reachable — its bridge is not connected to the switchboard",
+            )
+        self.line.queue.put_nowait({
+            "session_id": session_id, "message_id": message_id, "text": text,
+            "description": description, "metadata": metadata or {}, "delivery": delivery,
+            "enqueued_at": utcnow(),
+        })
+
+    async def poll_reply(self, session_id: str, message_id: str) -> dict:
+        outcome = self.line.outcomes.pop(message_id, None)
+        if outcome is None:
+            return {"kind": "none"}
+        return outcome
+
+    async def wait_for_activity(self, session_id: str, message_id: str, timeout: float) -> float:
+        if message_id in self.line.outcomes:
+            return 0.0
+        deadline = time.monotonic() + max(0.0, timeout)
+        while message_id not in self.line.outcomes:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return timeout
+            async with self.line.cond:
+                if message_id in self.line.outcomes:
+                    return 0.0
+                try:
+                    await asyncio.wait_for(self.line.cond.wait(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    return timeout
+        return 0.0
+
+    # -- model selection ------------------------------------------------------
+    async def list_models(self) -> list[dict]:
+        return [dict(m) for m in self.line.catalog]
+
+    async def default_model_ref(self) -> str | None:
+        return None  # no instance-default concept on a bridge line
+
+    async def switch_model(self, session_id: str, model_ref: str) -> None:
+        # The bridge reads the line's current model with every inbox poll and passes it to the CLI.
+        return None
+
+
+# -- helpers used by the HTTP bridge endpoints -----------------------------------
+def sanitize_usage(raw: object) -> dict | None:
+    """Normalize a usage dict posted by a bridge (tokens ints, cost float)."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict = {}
+    for k in _OUTCOME_KEYS:
+        v = raw.get(k)
+        try:
+            out[k] = float(v or 0.0) if k == "cost" else int(v or 0)
+        except (TypeError, ValueError):
+            out[k] = 0.0 if k == "cost" else 0
+    return out
+
+
+def make_outcome(body: dict) -> dict:
+    """Build a normalized poll_reply outcome from a bridge turn POST body."""
+    kind = str(body.get("kind") or "reply").lower()
+    outcome: dict = {"kind": "error" if kind == "error" else "reply"}
+    text = body.get("text")
+    outcome["text"] = "" if text is None else str(text)
+    if outcome["kind"] == "reply":
+        usage = sanitize_usage(body.get("usage"))
+        if usage is not None:
+            outcome["usage"] = usage
+        model = body.get("model")
+        if model:
+            outcome["model"] = str(model)
+    return outcome

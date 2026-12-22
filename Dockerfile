@@ -13,6 +13,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY skills ./skills
+COPY bridge ./bridge
 
 RUN pip install --no-cache-dir . && rm -rf /root/.cache
 

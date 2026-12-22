@@ -177,7 +177,7 @@ async def test_burst_fuse(env):
 
 def test_extract_reply_waits_for_idle():
     """Streaming partials (assistant text before the turn's idle marker) must not count as a reply."""
-    from eve_call.conversation import Conversation
+    from eve_call.harnesses.opencode import extract_reply
 
     synthetic = {"id": "msg_me", "type": "synthetic", "text": "hi"}
     partial = [
@@ -185,7 +185,7 @@ def test_extract_reply_waits_for_idle():
          "content": [{"type": "text", "text": "cut mid"}]},
         synthetic,
     ]
-    assert Conversation._extract_reply(partial, "msg_me")["kind"] == "none"
+    assert extract_reply(partial, "msg_me")["kind"] == "none"
 
     done = [
         {"id": "msg_idle", "type": "idle", "outcome": "succeeded"},
@@ -195,9 +195,9 @@ def test_extract_reply_waits_for_idle():
          "cost": 0.001, "model": {"id": "m", "providerID": "p"}},
         synthetic,
     ]
-    out = Conversation._extract_reply(done, "msg_me")
+    out = extract_reply(done, "msg_me")
     assert out["kind"] == "reply" and out["text"] == "full reply"
     assert out["usage"]["input"] == 10 and out["model"] == "p/m"
 
     failed = [{"id": "msg_idle", "type": "idle", "outcome": "failed"}, synthetic]
-    assert Conversation._extract_reply(failed, "msg_me")["kind"] == "error"
+    assert extract_reply(failed, "msg_me")["kind"] == "error"
