@@ -29,13 +29,16 @@ from ..errors import SphereError
 
 
 class HarnessAdapter(ABC):
+    """Normalized interface between the conversation engine and one agent runtime."""
     kind = "generic"
 
     def __init__(self, system_id: str):
+        """Store the line id and the human-readable line@<id> label used in error messages."""
         self.system_id = system_id
         self._label = f"line@{system_id}" if system_id else "peer"
 
     async def aclose(self) -> None:
+        """Release client resources (called when an adapter is replaced or the app shuts down)."""
         return None
 
     # -- presence / plan usage ------------------------------------------------

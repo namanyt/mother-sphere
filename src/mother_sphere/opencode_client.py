@@ -9,7 +9,12 @@ from .errors import SphereError
 
 
 class OpenCodeClient:
+    """Async client for one peer's OpenCode V2 HTTP API: Basic auth, fault mapping and retries.
+
+    All peer-specific HTTP details live here; errors are always SphereError with stable codes.
+    """
     def __init__(self, base_url: str, password: str, *, system_id: str = "", timeout: float = 10.0):
+        """Configure the async HTTP client (Basic auth opencode:<password>, base URL, timeout)."""
         self.system_id = system_id
         self.base_url = base_url.rstrip("/")
         self._password = password
@@ -21,15 +26,20 @@ class OpenCodeClient:
         )
 
     async def aclose(self) -> None:
+        """Close the underlying httpx client."""
         await self._client.aclose()
 
     def _sys(self) -> str:
+        """Human-readable label for error messages (line@<id> or 'peer')."""
         return f"line@{self.system_id}" if self.system_id else "peer"
 
     async def _request(
         self, method: str, path: str, *, retries: int = 2, timeout: float | None = None,
         ok_codes: tuple[int, ...] = (200, 201, 204), **kw,
     ) -> httpx.Response:
+        """Perform one request with retries and map transport/HTTP faults to SphereError codes
+        (peer_offline, timeout, peer_auth, session_missing, peer_request, peer_http).
+        """
         last_exc: SphereError | None = None
         for attempt in range(retries + 1):
             try:

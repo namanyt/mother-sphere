@@ -24,6 +24,7 @@
   // immediate on keyboard focus) instead of the browser's native title tooltip.
   const tip = { el: null, timer: null, target: null, pending: null };
 
+  /** Hide the site tooltip and clear its timer / ARIA wiring. */
   function hideTip() {
     if (tip.timer) { clearTimeout(tip.timer); tip.timer = null; }
     tip.pending = null;
@@ -34,6 +35,10 @@
     if (tip.el) tip.el.hidden = true;
   }
 
+  /**
+   * Show #tip for an element with data-tip: positioned above (or below when there is no
+   * room), clamped to the viewport, and wired with aria-describedby.
+   */
   function showTip(target) {
     if (!tip.el) tip.el = $("tip");
     const text = target.getAttribute("data-tip");
@@ -58,6 +63,7 @@
     target.setAttribute("aria-describedby", "tip");
   }
 
+  /** Delay showing the tooltip for a hovered element (cancelled if hover moves on). */
   function scheduleTip(target, delay) {
     if (tip.timer) clearTimeout(tip.timer);
     tip.pending = target;
@@ -94,6 +100,7 @@
   window.addEventListener("resize", () => hideTip());
 
   // ---------------- clock / uptime ----------------
+  /** Tick the header clock and uptime display (called every second). */
   function tickClock() {
     $("clock").textContent = new Date().toTimeString().slice(0, 8);
     if (state.started_at) {
@@ -108,6 +115,10 @@
   // ---------------- activity feed (one row per message) ----------------
   const feed = { rows: [], byKey: new Map(), seen: new Set() };
 
+  /**
+   * Format a registry / presence / status / line.model / notify event as a system feed row
+   * (null for events that are not shown as system rows).
+   */
   function sysRow(ev) {
     const t = String(ev.ts || "").slice(11, 19);
     let html = null;
@@ -127,6 +138,10 @@
     return { key: `sys:${ev.ts}|${ev.type}|${ev.system || ev.to || ""}|${ev.status || ev.model || ""}`, t, html };
   }
 
+  /**
+   * Fold one event into the activity feed: message.sent creates a row, reply / failed /
+   * timeout update it; other events become system rows.
+   */
   function feedEvent(ev) {
     const t = String(ev.ts || "").slice(11, 19);
     if (ev.type === "message.sent") {
@@ -173,6 +188,7 @@
     feed.rows.unshift({ key: s.key, kind: "sys", t: s.t, html: s.html });
   }
 
+  /** Cap the activity feed at 120 rows and drop evicted keys. */
   function trimFeed() {
     while (feed.rows.length > 120) {
       const r = feed.rows.pop();
@@ -180,6 +196,10 @@
     }
   }
 
+  /**
+   * Render the activity feed (max 120 rows): one row per message with a status glyph, or a
+   * system row.
+   */
   function renderFeed() {
     const html = feed.rows.map((r) => {
       if (r.kind === "sys") {
@@ -204,6 +224,7 @@
   }
 
   // ---------------- KPI strip ----------------
+  /** Render the KPI strip from state.stats. */
   function renderKpis() {
     const st = state.stats || {};
     $("k-today").textContent = st.messages_today ?? 0;
@@ -221,6 +242,7 @@
   }
 
   // ---------------- charts, routes, usage blocks ----------------
+  /** Render the 24 h traffic histogram and its peak/total meta line. */
   function renderTraffic() {
     const hourly = (state.stats || {}).hourly || [];
     const counts = hourly.map((h) => h.count || 0);
@@ -235,6 +257,7 @@
     }).join("");
   }
 
+  /** Render the last 14 reply latencies as bars with max/median meta. */
   function renderReplies() {
     const msgs = (state.recent || [])
       .filter((m) => m.state === "answered" && m.latency_ms != null)
@@ -254,12 +277,14 @@
       : `<div class="chart-empty">No answered messages yet</div>`;
   }
 
+  /** Number of routes whose two endpoint lines both still exist. */
   function liveRouteCount() {
     const live = new Set((state.systems || []).map((s) => s.id));
     return Object.values((state.stats || {}).by_route || {})
       .filter((r) => { const p = String(r.route || "").split(" ⇄ "); return p.length === 2 && live.has(p[0]) && live.has(p[1]); }).length;
   }
 
+  /** Render the per-model usage chips (with tooltips) in the Lines footer. */
   function renderModels() {
     const bm = (state.stats || {}).by_model || {};
     const rows = Object.entries(bm).sort((a, b) => (b[1].calls || 0) - (a[1].calls || 0));
@@ -277,6 +302,7 @@
     }).join("");
   }
 
+  /** Render the lifetime ledger facts (clicking a fact opens the Statistics modal). */
   function renderLifetime() {
     const st = state.stats || {};
     const facts = [
@@ -292,6 +318,7 @@
     $("lifetime").innerHTML = facts.map(([k, v, t]) => `<div data-tip="${esc(t)}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("");
   }
 
+  /** Update the board header meta: line count, live route count, last activity time. */
   function renderBoardMeta() {
     const sys = state.systems || [];
     const routes = liveRouteCount();
@@ -306,6 +333,7 @@
   const models = { cache: {}, loading: {}, pendingSid: null };
   const picker = { sid: null, query: "", list: [], current: "", def: null };
 
+  /** Lazily fetch and cache a line's model catalog (/api/models/{id}). */
   function ensureModels(sid) {
     if (models.cache[sid] || models.loading[sid]) return;
     models.loading[sid] = true;
@@ -320,6 +348,7 @@
       });
   }
 
+  /** Human label for a line's current model selection ('Default · …' when unset). */
   function modelLabel(s) {
     const cache = models.cache[s.id];
     if (s.model) {
@@ -329,12 +358,14 @@
     return "Default" + (cache && cache.default ? " · " + cache.default : "");
   }
 
+  /** Markup for the Model button row (fetches the catalog lazily). */
   function modelRow(s) {
     ensureModels(s.id);
     const label = modelLabel(s);
     return `<div class="model-row"><span class="model-k">Model</span><button type="button" class="model-btn" data-system="${esc(s.id)}" data-tip="Choose a model — current: ${esc(label)}">${esc(label)}</button></div>`;
   }
 
+  /** Markup for the OpenCode Go plan meters (R/W/M); empty for lines without meters. */
   function planMeters(plan) {
     const g = plan && plan.go;
     if (!g) return "";
@@ -350,10 +381,12 @@
     </div>`;
   }
 
+  /** One tooltip-carrying cell for the expanded line card's stats grid. */
   function statCell(label, value, title) {
     return `<div data-tip="${esc(title || "")}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
   }
 
+  /** Display info for a line's harness: short label, tooltip title, bridge flag. */
   function harnessInfo(s) {
     const raw = String((s && s.harness) || "opencode");
     if (raw.startsWith("bridge:")) return { label: raw.slice(7), title: `CLI harness via sphere-bridge (${raw.slice(7)})`, bridge: true };
@@ -361,6 +394,7 @@
     return { label: raw, title: "Runs on OpenCode" };
   }
 
+  /** True when the system id belongs to a bridge line. */
   function isBridgeLine(sid) {
     const s = (state.systems || []).find((x) => x.id === sid);
     return !!(s && harnessInfo(s).bridge);
@@ -368,11 +402,16 @@
 
   const openCards = new Set(); // collapsed by default — click a line to expand its details
 
+  /** Expand or collapse a line card and re-render the line list. */
   function toggleLineCard(sid) {
     if (openCards.has(sid)) openCards.delete(sid); else openCards.add(sid);
     renderSystems();
   }
 
+  /**
+   * Markup for one line card: collapsed (header + brief stats) or expanded (intro, stats,
+   * Go meters, model button, tags).
+   */
   function lineCard(s) {
     const h = harnessInfo(s);
     const open = openCards.has(s.id);
@@ -423,6 +462,7 @@
     </article>`;
   }
 
+  /** Render the line cards, the header status pill and the line summary; warm model caches. */
   function renderSystems() {
     const sys = state.systems;
     const onlineN = sys.filter((s) => s.online).length;
@@ -440,6 +480,7 @@
   }
 
   // ---------------- searchable model picker ----------------
+  /** Open the model picker for a line (loads its catalog first if needed). */
   function openPicker(sid) {
     if (!models.cache[sid]) { models.pendingSid = sid; ensureModels(sid); return; }
     const cache = models.cache[sid];
@@ -455,12 +496,14 @@
     setTimeout(() => { try { $("picker-search").focus(); } catch (e) {} }, 30);
   }
 
+  /** Close the model picker. */
   function closePicker() {
     $("model-picker").hidden = true;
     picker.sid = null;
     models.pendingSid = null;
   }
 
+  /** Filter and render the picker rows for the current search query; marks the current selection. */
   function renderPickerList() {
     const q = picker.query.trim().toLowerCase();
     const rows = [];
@@ -496,6 +539,7 @@
         : `${picker.list.length} models — type to search`;
   }
 
+  /** POST the chosen model for a line and refresh the snapshot. */
   async function chooseModel(sid, ref) {
     closePicker();
     try {
@@ -509,6 +553,7 @@
   }
 
   // ---------------- detail modals (activity message / line / model / statistics) ----------------
+  /** Open the detail modal with a title and body HTML. */
   function openDetail(title, html) {
     $("detail-title").textContent = title;
     const body = $("detail-body");
@@ -518,6 +563,7 @@
     hideTip();
   }
 
+  /** Close the detail modal and clear its body. */
   function closeDetail() {
     $("detail").hidden = true;
     $("detail-body").innerHTML = "";
@@ -536,6 +582,7 @@
       <span class="dm-x">${esc((m.state || "").replace("delivered", "sent"))}${m.error ? " · " + esc(m.error) : ""} · ${esc(cut(m.reply || m.text || "", 80))}</span>
     </div>`;
 
+  /** Full CDR modal markup for one message: chips, fields grid, full sent text and reply. */
   function renderMessageHtml(m) {
     const tok = (x) => (x == null ? "—" : String(x));
     let html = `<div class="dm-top">${dmChip(m.state)}<span class="dm-chip">${esc(m.delivery || "steer")}</span>${m.depth ? `<span class="dm-chip">depth ${m.depth}</span>` : ""}${m.async_reply ? `<span class="dm-chip info">async reply</span>` : ""}${m.model ? `<span class="dm-chip info">${esc(m.model)}</span>` : ""}</div>`;
@@ -565,6 +612,7 @@
     return html;
   }
 
+  /** Fetch the full CDR row for a message id and open the message modal. */
   async function openMessageModal(mid) {
     if (!mid) return;
     openDetail("Message " + mid, `<div class="dm-note">Loading…</div>`);
@@ -584,6 +632,10 @@
     openDetail(`${m.from} → ${m.to}`, renderMessageHtml(m));
   }
 
+  /**
+   * Open the line detail modal: intro, status, traffic, model, Go plan table, registry
+   * info, tags and the line's recent messages.
+   */
   function openLineModal(sid) {
     const s = (state.systems || []).find((x) => x.id === sid);
     if (!s) return;
@@ -629,6 +681,7 @@
     openDetail(s.label || s.id, html);
   }
 
+  /** Open the model usage modal for a model ref (by_model entry) with recent replies. */
   function openModelModal(key) {
     const st = state.stats || {};
     const m = (st.by_model || {})[key];
@@ -657,6 +710,10 @@
     openDetail("Model · " + mid, html);
   }
 
+  /**
+   * Open the full Statistics modal: calls, latency, tokens & spend, routes/lines/models
+   * tables and 24 h totals.
+   */
   function openStatsModal() {
     const st = state.stats || {};
     const pct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "—");
@@ -719,6 +776,7 @@
   }
 
   // ---------------- route detail modal (click an edge on the canvas) ----------------
+  /** Open the route modal for an edge key 'a--b': route stats + recent messages on the pair. */
   function openRouteModal(key) {
     const r = ((state.stats || {}).by_route || {})[key] || null;
     const parts = String(key).split("--");
@@ -743,6 +801,7 @@
   }
 
   // ---------------- per-KPI detail modals (metric-relevant, not the whole stats dump) ----------------
+  /** Fetch compact CDR rows from /api/messages with a query string (empty array on error). */
   async function fetchMessages(qs) {
     try {
       const r = await fetch("/api/messages?" + qs, { cache: "no-store" });
@@ -773,6 +832,7 @@
     return `<div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Error code</th><th>Count</th></tr></thead><tbody>${codes.map(([c, n]) => `<tr><td>${esc(c)}</td><td>${n}</td></tr>`).join("")}</tbody></table></div>`;
   };
 
+  /** Dispatch a KPI tile click to its metric-specific modal. */
   function openKpiModal(kpi) {
     const v = kpi.querySelector(".kpi-value");
     const id = v ? v.id : "";
@@ -787,6 +847,7 @@
     return openStatsModal();
   }
 
+  /** KPI modal for Messages today: today's messages grouped by state. */
   async function openTodayModal() {
     const st = state.stats || {};
     openDetail("Messages today", `<div class="dm-note">Loading…</div>`);
@@ -799,6 +860,7 @@
     openDetail("Messages today", html);
   }
 
+  /** KPI modal for ASR: answered/failed/in-flight counts, failures by cause, recent failures. */
   async function openAsrModal() {
     const st = state.stats || {};
     const asrPct = st.asr != null ? (st.asr * 100).toFixed(1) + "%" : "—";
@@ -813,6 +875,7 @@
     openDetail("ASR · answer seizure ratio", html);
   }
 
+  /** KPI modal for Avg/P95 reply: latency stats and the slowest recent replies. */
   async function openLatencyModal() {
     const st = state.stats || {};
     openDetail("Reply latency", `<div class="dm-note">Loading…</div>`);
@@ -830,6 +893,7 @@
     openDetail("Reply latency", html);
   }
 
+  /** KPI modal for Delivery (PDD): delivery-time stats and slowest deliveries. */
   async function openDeliveryModal() {
     const st = state.stats || {};
     openDetail("Delivery time (PDD)", `<div class="dm-note">Loading…</div>`);
@@ -842,6 +906,7 @@
     openDetail("Delivery time (PDD)", html);
   }
 
+  /** KPI modal for In flight: messages in created / delivered / awaiting states. */
   async function openInFlightModal() {
     openDetail("In flight", `<div class="dm-note">Loading…</div>`);
     const msgs = await fetchMessages("state=created,delivered,awaiting&limit=100");
@@ -850,6 +915,7 @@
     openDetail("In flight", html);
   }
 
+  /** KPI modal for Faults: failed messages broken down by error code. */
   async function openFaultsModal() {
     const st = state.stats || {};
     openDetail("Faults", `<div class="dm-note">Loading…</div>`);
@@ -862,6 +928,7 @@
     openDetail("Faults", html);
   }
 
+  /** KPI modal for Tokens: token breakdown and per-model table. */
   function openTokensModal() {
     const st = state.stats || {};
     const mods = Object.entries(st.by_model || {}).sort((a, b) => ((b[1].tokens_in || 0) + (b[1].tokens_out || 0)) - ((a[1].tokens_in || 0) + (a[1].tokens_out || 0)));
@@ -879,6 +946,7 @@
     openDetail("Tokens", html);
   }
 
+  /** KPI modal for Spend: total, avg cost per reply and per-model spend. */
   function openSpendModal() {
     const st = state.stats || {};
     const mods = Object.entries(st.by_model || {}).sort((a, b) => (b[1].cost_usd || 0) - (a[1].cost_usd || 0));
@@ -942,6 +1010,7 @@
   let viz = null;
   const gtip = { sig: "", html: "" };
 
+  /** Create the SphereViz instance wired to the picker, route modal and tooltip callbacks. */
   function initViz() {
     const canvas = $("graph");
     if (!canvas || !window.SphereViz) return;
@@ -953,6 +1022,7 @@
     window.sphereViz = viz; // debugging / tests
   }
 
+  /** Push the current systems and route/system stats into the visualiser. */
   function renderGraph() {
     const sys = state.systems || [];
     $("board-hint").style.display = sys.length ? "none" : "";
@@ -966,10 +1036,12 @@
     }
   }
 
+  /** Send a canvas pulse for a message event. */
   function pulse(fromId, toId, kind) {
     if (viz && fromId && toId) viz.event(fromId, toId, kind || "call");
   }
 
+  /** Render and position the canvas hover tooltip (#graph-tip) for a node or edge hit. */
   function showGraphTip(hit, x, y) {
     const tip = $("graph-tip");
     if (!tip) return;
@@ -1022,6 +1094,7 @@
   }
 
   // ---------------- state / SSE ----------------
+  /** Apply a /api/state snapshot: store data, fold events, re-render every region. */
   function applyState(d) {
     state.systems = d.systems || [];
     state.stats = d.stats || {};
@@ -1044,11 +1117,13 @@
   }
 
   let refreshTimer = null;
+  /** Debounce a snapshot refresh. */
   function scheduleRefresh(delay) {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refresh, delay ?? 350);
   }
 
+  /** Fetch /api/state and apply it (keeps the last known state on error). */
   async function refresh() {
     try {
       const r = await fetch("/api/state", { cache: "no-store" });
@@ -1056,6 +1131,10 @@
     } catch (e) { /* keep last known state */ }
   }
 
+  /**
+   * Handle one SSE event: feed rows, canvas pulses, catalog cache invalidation and a
+   * debounced snapshot refresh.
+   */
   function handleEvent(ev) {
     if (ev.type === "hello") { scheduleRefresh(40); return; }
     if (ev.ts) state.lastTs = ev.ts;
@@ -1071,6 +1150,7 @@
     if (/^(registry\.|presence$|status$|message\.|notify\.)/.test(ev.type)) scheduleRefresh(350);
   }
 
+  /** Open the SSE stream (EventSource reconnects automatically). */
   function connect() {
     const es = new EventSource("/api/events");
     es.onmessage = (m) => {

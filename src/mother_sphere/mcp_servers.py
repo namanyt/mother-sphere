@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 
 def _gate(core: "Core", system_id: str) -> dict:
+    """Lobby gate: return the system row or raise SphereError('not_registered')."""
     s = core.registry.get(system_id)
     if not s:
         raise SphereError(
@@ -46,6 +47,7 @@ def _caller_session(ctx: "Context | None") -> str | None:
 
 
 def build_system_server(system_id: str, core: "Core") -> MCPServer:
+    """Build the MCP server for one line: nine tools bound to system_id (docs/protocol.md §1)."""
     server = MCPServer(
         name=f"sphere-{system_id}",
         instructions=(

@@ -32,6 +32,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 @dataclass
 class Core:
+    """Process-wide singletons shared by the HTTP routes, the MCP tools and the dispatcher."""
     settings: Settings
     store: Store
     hub: Hub
@@ -40,6 +41,7 @@ class Core:
 
 
 def _seed_store(store: Store, settings: Settings) -> None:
+    """Seed the registry from settings.seed_path on an empty database only."""
     if store.count_systems() > 0:
         return
     now = utcnow()
@@ -72,6 +74,9 @@ class MCPDispatcher:
         self._create_lock = asyncio.Lock()
 
     async def _app_for(self, system_id: str) -> StreamableHTTPASGIApp:
+        """Lazily create (and hold) the per-line MCP ASGI app; its session-manager task group is
+        started in a background task and awaited ready before the first request.
+        """
         app = self._apps.get(system_id)
         if app is not None:
             return app
@@ -94,6 +99,7 @@ class MCPDispatcher:
 
     @staticmethod
     async def _hold(mgr, ready: asyncio.Event) -> None:
+        """Run the streamable-HTTP session manager task group until cancelled."""
         try:
             async with mgr.run():
                 ready.set()
@@ -102,6 +108,7 @@ class MCPDispatcher:
             raise
 
     async def shutdown(self) -> None:
+        """Cancel all per-line MCP server tasks."""
         tasks = list(self._tasks.values())
         for t in tasks:
             t.cancel()
@@ -112,6 +119,9 @@ class MCPDispatcher:
         self._apps.clear()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """ASGI entry point: route /mcp/<system-id> to that line's MCP server; /mcp alone is a
+        404 {ok:false, error:'no_line'}.
+        """
         if scope["type"] == "lifespan":
             while True:
                 msg = await receive()
@@ -151,6 +161,7 @@ def brief_message(m: dict) -> dict:
 
 
 def build_state(core: Core, started_at: str) -> dict:
+    """Dashboard snapshot: systems, the 50 newest messages (brief), 120 events and stats."""
     systems = []
     for s in core.store.list_systems():
         systems.append({
@@ -171,6 +182,9 @@ def build_state(core: Core, started_at: str) -> dict:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI application: store, hub, registry, conversation engine, lifespan,
+    every HTTP/SSE route, onboarding pages, bridge serving, static files and the /mcp mount.
+    """
     settings = settings or load_settings()
     store = Store(settings.db_path)
     _seed_store(store, settings)
@@ -191,6 +205,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
+        """Startup: fail messages left over from a previous process, start the presence loop.
+        Shutdown: stop the presence loop, settle tasks, MCP servers, adapters and the store.
+        """
         # anything left unresolved by a previous process is dead (no settle watcher survives a
         # restart) — fail it so "In flight" only counts live calls
         store.fail_unresolved("interrupted", "switchboard restarted before the reply landed")
@@ -212,14 +229,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/healthz")
     async def healthz():
+        """Liveness probe: service identity, version and registered line count."""
         return {"ok": True, "service": "mother-sphere", "version": VERSION, "systems": store.count_systems()}
 
     @app.get("/api/state")
     async def api_state():
+        """GET /api/state — the dashboard snapshot."""
         return build_state(core, started_at)
 
     @app.get("/api/stats")
     async def api_stats():
+        """GET /api/stats — telemetry stats, plan meters and process uptime."""
         try:
             uptime_s = int((datetime.now(timezone.utc) - datetime.fromisoformat(started_at)).total_seconds())
         except Exception:
@@ -232,6 +252,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/cdr.csv")
     async def api_cdr_csv():
+        """GET /api/cdr.csv — CSV export of the newest 5000 CDR rows."""
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["message_id", "created_at", "from", "to", "delivery", "state", "depth",
@@ -261,6 +282,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/models/{system_id}")
     async def api_models(system_id: str, q: str | None = None):
+        """GET /api/models/{system} — the line's live model catalog (optional ?q= filter)."""
         try:
             return await core.conv.list_models_for(system_id.strip().lower(), q)
         except SphereError as e:
@@ -268,6 +290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/models/{system_id}")
     async def api_set_model(system_id: str, request: Request):
+        """POST /api/models/{system} — set or reset (default) a line's model: {model, variant?}."""
         try:
             body = await request.json()
         except Exception:
@@ -280,6 +303,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # -- bridge protocol (for CLI harnesses wrapped by bridge/sphere_bridge.py) ----------------
     async def _json_body(request: Request) -> dict:
+        """Parse a JSON object body; malformed or non-object bodies become {}."""
         try:
             body = await request.json()
         except Exception:
@@ -287,6 +311,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return body if isinstance(body, dict) else {}
 
     def _bridge_line_or_404(system_id: str):
+        """Resolve a bridged line (registry row + live BridgeLine) or (sid, None, None)."""
         sid = system_id.strip().lower()
         system = store.get_system(sid)
         line = registry.bridge_hub.get(sid)
@@ -296,6 +321,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/bridge/{system_id}/register")
     async def bridge_register(system_id: str, request: Request):
+        """POST /api/bridge/{id}/register — bridge self-registration / card refresh."""
         body = await _json_body(request)
         try:
             rec = await registry.register_bridge(
@@ -315,6 +341,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/bridge/{system_id}/inbox")
     async def bridge_inbox(system_id: str, wait: float = 25.0, request: Request = None):
+        """GET /api/bridge/{id}/inbox — disconnect-aware long-poll for queued work items."""
         sid, system, line = _bridge_line_or_404(system_id)
         if line is None:
             return JSONResponse(
@@ -330,6 +357,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/bridge/{system_id}/sessions/{session_id}/turns")
     async def bridge_turn(system_id: str, session_id: str, request: Request):
+        """POST /api/bridge/{id}/sessions/{sid}/turns — record a turn outcome for a message."""
         sid, _system, line = _bridge_line_or_404(system_id)
         if line is None:
             return JSONResponse({"ok": False, "error": "not_registered", "detail": f"no bridge registered for '{sid}'"}, status_code=404)
@@ -343,6 +371,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/bridge/{system_id}/heartbeat")
     async def bridge_heartbeat(system_id: str):
+        """POST /api/bridge/{id}/heartbeat — presence refresh; returns the line's current model."""
         sid, system, line = _bridge_line_or_404(system_id)
         if line is None:
             return JSONResponse({"ok": False, "error": "not_registered", "detail": f"no bridge registered for '{sid}'"}, status_code=404)
@@ -351,6 +380,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/bridge/{system_id}/unregister")
     async def bridge_unregister(system_id: str):
+        """POST /api/bridge/{id}/unregister — remove a bridge line from the switchboard."""
         sid = system_id.strip().lower()
         existing = store.get_system(sid)
         if existing is None or not str(existing.get("harness") or "").startswith("bridge"):
@@ -405,7 +435,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/events")
     async def api_events(request: Request):
+        """GET /api/events — SSE stream: retry hint, hello event, then live events with 15 s keepalive comments.
+        """
         async def gen():
+            """Yield SSE frames for one subscriber until the client disconnects."""
             q = hub.subscribe()
             try:
                 yield "retry: 2000\n\n"
@@ -428,6 +461,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/")
     async def root():
+        """GET / — the dashboard index (or a JSON identity document if the static file is missing).
+        """
         index = STATIC_DIR / "index.html"
         if index.exists():
             return FileResponse(index)
@@ -437,6 +472,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         })
 
     def _skill_file() -> Path | None:
+        """Locate the skill file from settings.skill_path (absolute, cwd-relative or repo-relative).
+        """
         p = Path(settings.skill_path)
         candidates = [p] if p.is_absolute() else [Path.cwd() / p, Path(__file__).resolve().parents[2] / p]
         for c in candidates:
@@ -446,6 +483,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/hello")
     async def hello(request: Request):
+        """GET /hello — generic agent onboarding markdown."""
         base = str(request.base_url)
         return Response(
             render_hello(base, None, core.registry.list()),
@@ -454,6 +492,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/hello/{system_id}")
     async def hello_for(system_id: str, request: Request, harness: str | None = None):
+        """GET /hello/{id}?harness= — onboarding page for one line id (OpenCode or a bridge harness).
+        """
         sid = system_id.strip().lower()
         if not SYSTEM_ID_RE.match(sid):
             return JSONResponse(
@@ -469,6 +509,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/skill/SKILL.md")
     async def skill_md():
+        """GET /skill/SKILL.md — the agent skill file."""
         p = _skill_file()
         if p is None:
             return JSONResponse(
@@ -483,6 +524,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     }
 
     def _bridge_dir() -> Path | None:
+        """Locate the repository's bridge/ directory (cwd-relative or repo-relative)."""
         here = Path(__file__).resolve()
         for c in (Path.cwd() / "bridge", here.parents[2] / "bridge", here.parent / "bridge"):
             if c.is_dir():
@@ -491,6 +533,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/bridge/{rel:path}")
     async def bridge_file(rel: str):
+        """GET /bridge/{path} — serve the bridge program, launchers, docs and native source."""
         bdir = _bridge_dir()
         if bdir is None:
             return JSONResponse({"ok": False, "error": "bridge_missing"}, status_code=404)

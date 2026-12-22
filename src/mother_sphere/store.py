@@ -91,6 +91,10 @@ _MESSAGE_FIELDS = {
 
 
 class Store:
+    """SQLite store in WAL mode: registry (systems), threads, messages (CDR rows), events and stats.
+
+    One connection guarded by a re-entrant lock; schema changes are additive (init_schema).
+    """
     def __init__(self, db_path: str):
         self.db_path = db_path
         if db_path != ":memory:":
@@ -103,6 +107,7 @@ class Store:
         self.init_schema()
 
     def init_schema(self) -> None:
+        """Create tables/indexes when missing and add columns introduced by newer builds."""
         with self._lock:
             self._conn.executescript(SCHEMA)
             # lightweight migrations for DBs created by older builds
@@ -125,11 +130,13 @@ class Store:
             self._conn.commit()
 
     def _ensure_column(self, table: str, col: str, decl: str) -> None:
+        """Add a column when an older database lacks it (lightweight in-place migration)."""
         cols = [r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if col not in cols:
             self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
     def close(self) -> None:
+        """Close the SQLite connection (errors are ignored on shutdown)."""
         with self._lock:
             try:
                 self._conn.close()
@@ -156,20 +163,24 @@ class Store:
         return d
 
     def get_system(self, sid: str) -> dict | None:
+        """One registry row decoded (tags list, online bool, plan dict) or None."""
         with self._lock:
             row = self._conn.execute("SELECT * FROM systems WHERE id=?", (sid,)).fetchone()
         return self._system_row(row)
 
     def list_systems(self) -> list[dict]:
+        """All registered lines ordered by id, in the decoded system shape."""
         with self._lock:
             rows = self._conn.execute("SELECT * FROM systems ORDER BY id").fetchall()
         return [self._system_row(r) for r in rows]  # type: ignore[misc]
 
     def count_systems(self) -> int:
+        """Number of registered lines."""
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM systems").fetchone()[0])
 
     def insert_system(self, d: dict) -> None:
+        """Insert a new line row (caller supplies registered_at / updated_at)."""
         with self._lock:
             self._conn.execute(
                 "INSERT INTO systems (id,label,introduction,tags,opencode_url,opencode_password,harness,"
@@ -186,6 +197,7 @@ class Store:
             self._conn.commit()
 
     def update_system(self, sid: str, **fields) -> None:
+        """Update whitelisted systems columns; unknown fields are ignored."""
         cols = [c for c in fields if c in _SYSTEM_FIELDS]
         if not cols:
             return
@@ -204,6 +216,7 @@ class Store:
             self._conn.commit()
 
     def delete_system(self, sid: str) -> None:
+        """Delete a line from the registry (threads and messages are kept)."""
         with self._lock:
             self._conn.execute("DELETE FROM systems WHERE id=?", (sid,))
             self._conn.commit()
@@ -214,6 +227,7 @@ class Store:
         return dict(row) if row is not None else None
 
     def get_thread(self, a: str, b: str, topic: str = "") -> dict | None:
+        """Look up the thread for an ordered pair (a < b) and topic."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM threads WHERE system_a=? AND system_b=? AND topic=?", (a, b, topic)
@@ -221,11 +235,13 @@ class Store:
         return self._thread_row(row)
 
     def get_thread_by_id(self, tid: str) -> dict | None:
+        """Look up a thread row by id."""
         with self._lock:
             row = self._conn.execute("SELECT * FROM threads WHERE id=?", (tid,)).fetchone()
         return self._thread_row(row)
 
     def create_thread(self, tid: str, a: str, b: str, topic: str, created_at: str) -> dict:
+        """Insert a thread row and return it."""
         with self._lock:
             self._conn.execute(
                 "INSERT INTO threads (id,system_a,system_b,topic,created_at,last_used_at) VALUES (?,?,?,?,?,?)",
@@ -235,6 +251,7 @@ class Store:
         return self.get_thread_by_id(tid)  # type: ignore[return-value]
 
     def set_thread_session(self, tid: str, col: str, value: str | None) -> None:
+        """Set session_a / session_b on a thread (None clears it)."""
         if col not in ("session_a", "session_b"):
             raise ValueError("bad session column")
         with self._lock:
@@ -242,11 +259,13 @@ class Store:
             self._conn.commit()
 
     def touch_thread(self, tid: str, ts: str) -> None:
+        """Record the last usage time on a thread."""
         with self._lock:
             self._conn.execute("UPDATE threads SET last_used_at=? WHERE id=?", (ts, tid))
             self._conn.commit()
 
     def list_threads_for_system(self, system_id: str) -> list[dict]:
+        """All threads a system participates in (on either side)."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM threads WHERE system_a=? OR system_b=?", (system_id, system_id)
@@ -255,6 +274,7 @@ class Store:
 
     # -- messages (CDR) ----------------------------------------------------
     def insert_message(self, d: dict) -> None:
+        """Insert a new CDR row (state is usually 'created')."""
         with self._lock:
             self._conn.execute(
                 "INSERT INTO messages (id,thread_id,from_sys,to_sys,text,delivery,state,"
@@ -273,6 +293,7 @@ class Store:
             self._conn.commit()
 
     def update_message(self, mid: str, **fields) -> None:
+        """Update whitelisted messages columns; unknown fields are ignored."""
         cols = [c for c in fields if c in _MESSAGE_FIELDS]
         if not cols:
             return
@@ -284,11 +305,13 @@ class Store:
             self._conn.commit()
 
     def get_message(self, mid: str) -> dict | None:
+        """Full CDR row by id, or None."""
         with self._lock:
             row = self._conn.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
         return dict(row) if row is not None else None
 
     def list_thread_messages(self, thread_id: str, limit: int = 50) -> list[dict]:
+        """Newest messages of a thread, newest first."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM messages WHERE thread_id=? ORDER BY rowid DESC LIMIT ?",
@@ -317,6 +340,7 @@ class Store:
         return dict(row) if row is not None else None
 
     def list_recent_messages(self, limit: int = 50) -> list[dict]:
+        """Newest messages across all threads, newest first."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM messages ORDER BY rowid DESC LIMIT ?", (int(limit),)
@@ -324,6 +348,7 @@ class Store:
         return [dict(r) for r in rows]
 
     def list_inbox_messages(self, system_id: str, limit: int = 20) -> list[dict]:
+        """Messages sent by system_id that settled asynchronously (async_reply=1), newest first."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM messages WHERE from_sys=? AND async_reply=1 ORDER BY rowid DESC LIMIT ?",
@@ -333,6 +358,8 @@ class Store:
 
     # -- events (persisted hub log) ------------------------------------------
     def insert_event(self, ev: dict) -> None:
+        """Persist one hub event; every 200 inserts the log is trimmed to roughly the newest 5000 rows.
+        """
         data = {k: v for k, v in ev.items() if k not in ("type", "ts")}
         with self._lock:
             self._conn.execute(
@@ -347,6 +374,7 @@ class Store:
             self._conn.commit()
 
     def list_events(self, limit: int = 200) -> list[dict]:
+        """The newest `limit` persisted events, returned in chronological order (oldest first)."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT ts,type,data FROM events ORDER BY id DESC LIMIT ?", (int(limit),)
@@ -363,6 +391,7 @@ class Store:
     # -- usage / telecom stats ------------------------------------------------
     @staticmethod
     def _pct(sorted_vals: list[int], p: float) -> int | None:
+        """Linear-interpolated percentile (k = (n-1)p) over an ascending list of ints."""
         if not sorted_vals:
             return None
         if len(sorted_vals) == 1:
@@ -373,6 +402,11 @@ class Store:
         return int(round(sorted_vals[f] + (sorted_vals[c] - sorted_vals[f]) * (k - f)))
 
     def stats(self) -> dict:
+        """Aggregate telecom statistics over the whole CDR table.
+
+        Computes state counts, ASR, latency averages/percentiles, PDD, tokens/cost totals, hourly
+        buckets and per-system / per-route / per-model breakdowns (schema: docs/protocol.md §5).
+        """
         with self._lock:
             conn = self._conn
             systems = [r["id"] for r in conn.execute("SELECT id FROM systems ORDER BY id").fetchall()]

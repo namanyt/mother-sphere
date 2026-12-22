@@ -1,4 +1,20 @@
 <!doctype html>
+<!--
+  Mother Sphere — Link Control dashboard (single self-contained page; no build step, no CDN).
+
+  Regions:
+    .topbar            brand · link status pill · clock · uptime
+    .kpis              KPI strip (each tile opens a metric-specific modal)
+    .lines-panel       collapsible line cards + per-model usage chips
+    .board-panel       #graph canvas (SphereViz 3D viewport) + traffic / reply charts
+    .activity-panel    live activity feed + lifetime ledger
+  Overlays:
+    #model-picker      searchable per-line model catalog
+    #detail            detail modal (message / line / model / route / statistics / KPI)
+    #tip               site tooltip engine (elements with data-tip)
+  Scripts: static/viz.js (SphereViz canvas engine) then static/app.js (state, SSE, UI).
+  Reference: docs/dashboard.md
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8" />

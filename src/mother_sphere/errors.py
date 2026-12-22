@@ -12,6 +12,7 @@ class SphereError(Exception):
 
 
 def error_payload(err: Exception) -> dict:
+    """Convert any exception to the standard API error payload (SphereError keeps its code)."""
     if isinstance(err, SphereError):
         return {"ok": False, "error": err.code, "detail": err.detail}
     return {"ok": False, "error": "internal", "detail": str(err)}

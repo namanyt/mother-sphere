@@ -8,6 +8,7 @@ from .config import load_settings
 
 
 def main() -> None:
+    """Run the switchboard with uvicorn using settings loaded from the environment."""
     settings = load_settings()
     app = create_app(settings)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")

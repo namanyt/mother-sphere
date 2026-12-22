@@ -49,6 +49,11 @@
   const DEFAULT_CAM = () => ({ az: 0, el: 0, zoom: 1, px: 0, py: 0 });
 
   class SphereViz {
+    /**
+     * Create the visualiser on a canvas: state, camera, listeners (pointer, wheel,
+     * double-click, resize) and the render loop. Under prefers-reduced-motion it draws
+     * static frames only.
+     */
     constructor(canvas, opts = {}) {
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d");
@@ -95,6 +100,10 @@
     }
 
     // -- public API ------------------------------------------------------------
+    /**
+     * Replace the scene data from /api/state (systems, per-route and per-line stats) and
+     * rebuild the projected layout and edges.
+     */
     setData({ systems, byRoute, bySystem } = {}) {
       this.systems = Array.isArray(systems) ? systems.slice() : [];
       this.byRoute = byRoute || {};
@@ -103,6 +112,7 @@
       if (this.reduced) this.draw();
     }
 
+    /** Spawn a comet packet along the link between two lines (kind: 'call' | 'reply' | 'fault'). */
     event(fromId, toId, kind = "call") {
       if (this.reduced) return;
       if (!fromId || !toId || !this.nodes.has(fromId) || !this.nodes.has(toId)) return;
@@ -112,11 +122,16 @@
       });
     }
 
+    /** Return the camera to the default front view. */
     resetView() {
       this._resetCam();
     }
 
     // -- camera controls -----------------------------------------------------------
+    /**
+     * Pointer down: start an orbit drag (left button) or a pan drag (right button / Shift).
+     * Pointer capture keeps the drag alive outside the canvas.
+     */
     _down(e) {
       const c = this.cam;
       const mode = (e.button === 2 || e.shiftKey) ? "pan" : "orbit";
@@ -132,6 +147,10 @@
       this.canvas.style.cursor = "grabbing";
     }
 
+    /**
+     * Pointer move: while dragging update the camera (orbit: az/el, pan: px/py); otherwise
+     * update hover hit-testing.
+     */
     _move(e) {
       if (this._drag && e.pointerId === this._drag.id) {
         const d = this._drag;
@@ -152,6 +171,7 @@
       this._mouse(e);
     }
 
+    /** Pointer up: end the drag and suppress the click when the pointer actually moved. */
     _up(e) {
       if (this._drag && e.pointerId === this._drag.id) {
         this._suppressClick = this._drag.moved;
@@ -161,17 +181,20 @@
       }
     }
 
+    /** Wheel: zoom the camera multiplicatively (0.5x–2.8x). */
     _wheel(e) {
       e.preventDefault();
       this.cam.zoom = clamp(this.cam.zoom * Math.exp(-e.deltaY * 0.0011), 0.5, 2.8);
       this._cameraChanged();
     }
 
+    /** Reset the camera state and re-project. */
     _resetCam() {
       this.cam = DEFAULT_CAM();
       this._cameraChanged();
     }
 
+    /** After any camera change: clear hover/tooltip, re-layout and redraw. */
     _cameraChanged() {
       this.hover = null;
       this._hoverSig = "";
@@ -181,6 +204,7 @@
     }
 
     // -- layout: 3D scene -> perspective projection -----------------------------------
+    /** Match the canvas backing store to the wrapper size x devicePixelRatio and re-layout. */
     _resize() {
       const rect = this.wrap.getBoundingClientRect();
       const w = Math.max(140, Math.round(rect.width));
@@ -196,6 +220,10 @@
       this.draw();
     }
 
+    /**
+     * Project the 3D scene: nodes on a true circle (depth-compensated world radius), 3D
+     * quadratic-bezier edges and label anchors. All screen-space geometry is derived here.
+     */
     _layout() {
       const sys = this.systems, W = this.W, H = this.H, n = sys.length;
       const s = clamp(Math.min(W / 560, H / 360), 0.8, 1.35);
@@ -301,11 +329,13 @@
     }
 
     // -- loop --------------------------------------------------------------------
+    /** Start the requestAnimationFrame loop (static redraw when reduced motion or hidden). */
     _loop() {
       if (this.running || this.reduced || document.hidden) { this.draw(); return; }
       this.running = true;
       requestAnimationFrame(this._tick);
     }
+    /** One animation frame: draw and schedule the next. */
     _tick() {
       this.running = false;
       if (document.hidden) return;
@@ -315,6 +345,7 @@
     }
 
     // -- drawing -------------------------------------------------------------------
+    /** Render one frame: decor -> edges -> packets -> nodes far-to-near -> ripples. */
     draw() {
       const ctx = this.ctx;
       if (!ctx || !this.W || !this.H) return;
@@ -331,6 +362,7 @@
       this._drawRipples(ctx, now);
     }
 
+    /** Sample a world-space circle (radius, angle range) through the camera. */
     _ringPts(radius, segs, a0, a1) {
       const P = this._proj;
       const pts = [];
@@ -341,12 +373,14 @@
       return pts;
     }
 
+    /** Trace a polyline path through projected points. */
     _poly(ctx, pts) {
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     }
 
+    /** Draw the projected orbit rings, crosshair and sweeping arc. */
     _drawDecor(ctx, t) {
       const R0 = this.geo.R, s = this._s;
       ctx.save();
@@ -382,11 +416,16 @@
       ctx.restore();
     }
 
+    /** Point on an edge's projected polyline at normalised t (0..1). */
     _ptAt(e, t) {
       const i = clamp(Math.round(t * (e.pts.length - 1)), 0, e.pts.length - 1);
       return e.pts[i];
     }
 
+    /**
+     * Free space around a screen point against node orbs and their label boxes; used to
+     * place edge badges where they do not collide.
+     */
     _clearance(p) {
       const fs = this._fs;
       let best = 999 * fs;
@@ -399,6 +438,7 @@
       return best;
     }
 
+    /** Pick the badge anchor on an edge with the most clearance from labels and nodes. */
     _labelPoint(e) {
       const fs = this._fs;
       for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8]) {
@@ -414,6 +454,10 @@
       return best;
     }
 
+    /**
+     * Draw all links as projected 3D beziers: volume-weighted width/glow, flowing dashes,
+     * hover emphasis and 'N calls' badges for the busiest routes.
+     */
     _drawEdges(ctx, t) {
       const hv = this.hover;
       const s = this._s, fs = this._fs, bw = this._bw;
@@ -471,6 +515,7 @@
       }
     }
 
+    /** Ellipsize text with a trailing … until it fits maxW. */
     _fit(ctx, text, maxW) {
       if (ctx.measureText(text).width <= maxW) return text;
       let lo = 0, hi = text.length;
@@ -481,6 +526,10 @@
       return text.slice(0, lo).trimEnd() + "…";
     }
 
+    /**
+     * Draw one line: breathing halo, rotating tick ring, sphere-shaded orb (radial light,
+     * rim arc, specular, glow outline), core dot and the name / latency labels.
+     */
     _drawNode(ctx, node, t) {
       const { x, y, r } = node;
       const s = this._s, fs = this._fs;
@@ -588,6 +637,10 @@
       ctx.restore();
     }
 
+    /**
+     * Advance comet packets along their 3D curves and draw trails + heads; arrivals turn
+     * into ripples on the target node.
+     */
     _drawPackets(ctx, now) {
       const fs = this._fs, bw = this._bw;
       this.packets = this.packets.filter((p) => {
@@ -633,6 +686,7 @@
       });
     }
 
+    /** Draw expanding arrival rings on target nodes. */
     _drawRipples(ctx, now) {
       const fs = this._fs;
       this.ripples = this.ripples.filter((rp) => {
@@ -653,11 +707,16 @@
     }
 
     // -- interaction -----------------------------------------------------------------
+    /** Pointer coordinates relative to the canvas. */
     _localMouse(e) {
       const r = this.canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
 
+    /**
+     * Hit-test a screen point: nearest node within its radius + slack, else the closest
+     * edge sample within its tolerance.
+     */
     _hit(m) {
       const fs = this._fs || 1;
       let bestNode = null, bestD = Infinity;
@@ -678,6 +737,7 @@
       return null;
     }
 
+    /** Hover handling: update the hit state, cursor and tooltip callback. */
     _mouse(e) {
       const m = this._localMouse(e);
       const hit = this._hit(m);
@@ -691,6 +751,7 @@
       if (this.opts.onHover) this.opts.onHover(hit, m.x, m.y);
     }
 
+    /** Pointer left the canvas: clear hover unless a drag is active. */
     _leave() {
       if (this._drag) return;
       this.hover = null;
@@ -700,6 +761,7 @@
       if (this.opts.onHover) this.opts.onHover(null, 0, 0);
     }
 
+    /** Click: node → onNodeClick(id), edge → onEdgeClick(key); ignored after a drag. */
     _click(e) {
       if (this._suppressClick) { this._suppressClick = false; return; }
       const hit = this._hit(this._localMouse(e));

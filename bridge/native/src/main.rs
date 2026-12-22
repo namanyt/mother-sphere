@@ -27,6 +27,7 @@ const TTL_NOTE: &str = "presence TTL is 75s (heartbeat 10s recommended)";
 // Minimal JSON
 // =================================================================================================
 #[derive(Clone, Debug)]
+/// Minimal JSON value: null, bool, number, string, array (ordered) or object (ordered key/value pairs).
 enum J {
     Null,
     Bool(bool),
@@ -37,30 +38,35 @@ enum J {
 }
 
 impl J {
+    /// Borrow the value for an object key (None on non-objects).
     fn get(&self, key: &str) -> Option<&J> {
         match self {
             J::Obj(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
+    /// String view (None when not a string).
     fn as_str(&self) -> Option<&str> {
         match self {
             J::Str(s) => Some(s),
             _ => None,
         }
     }
+    /// Numeric view (None when not a number).
     fn as_f64(&self) -> Option<f64> {
         match self {
             J::Num(n) => Some(*n),
             _ => None,
         }
     }
+    /// Boolean view (None when not a bool).
     fn as_bool(&self) -> Option<bool> {
         match self {
             J::Bool(b) => Some(*b),
             _ => None,
         }
     }
+    /// Array view (None when not an array).
     fn as_arr(&self) -> Option<&Vec<J>> {
         match self {
             J::Arr(a) => Some(a),
@@ -69,11 +75,13 @@ impl J {
     }
 }
 
+/// Recursive-descent JSON parser over a byte slice.
 struct Parser<'a> {
     b: &'a [u8],
     i: usize,
 }
 
+/// Parse a JSON document into `J`, or return a short error message.
 fn parse_json(s: &str) -> Result<J, String> {
     let mut p = Parser { b: s.as_bytes(), i: 0 };
     let v = p.value()?;
@@ -247,6 +255,7 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Escape and quote a string as a JSON string literal.
 fn jstr(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
@@ -265,6 +274,7 @@ fn jstr(s: &str) -> String {
     o
 }
 
+/// Format a number for JSON: integral values without a decimal point.
 fn fmt_num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 9.0e15 {
         format!("{}", n as i64)
@@ -273,6 +283,7 @@ fn fmt_num(n: f64) -> String {
     }
 }
 
+/// Serialize a `J` value to compact JSON text.
 fn to_json(v: &J) -> String {
     match v {
         J::Null => "null".into(),
@@ -290,6 +301,7 @@ fn to_json(v: &J) -> String {
     }
 }
 
+/// Parse a JSON list-of-strings option (`--extra-args`, `--command-json`).
 fn json_str_list(raw: &str, flag: &str) -> Result<Vec<String>, String> {
     match parse_json(raw) {
         Ok(J::Arr(a)) => {
@@ -309,6 +321,7 @@ fn json_str_list(raw: &str, flag: &str) -> Result<Vec<String>, String> {
 // =================================================================================================
 // Small helpers
 // =================================================================================================
+/// The user's home directory (`USERPROFILE` on Windows, else `HOME`, else `.`).
 fn home_dir() -> PathBuf {
     env::var_os("USERPROFILE")
         .or_else(|| env::var_os("HOME"))
@@ -316,6 +329,7 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Expand a leading `~/` (or `~\`) to the home directory.
 fn expand_home(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         return home_dir().join(rest);
@@ -326,6 +340,7 @@ fn expand_home(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+/// Absolute path string (tilde expanded; relative paths joined to the current directory).
 fn abs_path(p: &str) -> Result<String, String> {
     let pb = expand_home(p);
     let abs = if pb.is_absolute() {
@@ -336,6 +351,7 @@ fn abs_path(p: &str) -> Result<String, String> {
     Ok(abs.to_string_lossy().to_string())
 }
 
+/// Collapse whitespace and truncate to `n` chars with a trailing `...`.
 fn short(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= n {
@@ -347,6 +363,7 @@ fn short(s: &str, n: usize) -> String {
     }
 }
 
+/// The last `n` chars of a string (char-safe).
 fn tail_chars(s: &str, n: usize) -> String {
     let total = s.chars().count();
     if total <= n {
@@ -356,6 +373,7 @@ fn tail_chars(s: &str, n: usize) -> String {
     }
 }
 
+/// UTC time of day as `HH:MM:SS`.
 fn now_hms() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let t = secs % 86400;
@@ -382,6 +400,7 @@ where
         .expect("spawn helper thread")
 }
 
+/// Percent-encode a URL path segment (unreserved characters stay as-is).
 fn urlencode(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
@@ -398,6 +417,7 @@ fn urlencode(s: &str) -> String {
 // Minimal HTTP/1.1 client (plain HTTP over TcpStream; the switchboard sits on LAN/tailnet)
 // =================================================================================================
 #[derive(Clone, Debug)]
+/// A parsed `http://host[:port][/base]` switchboard URL.
 struct Url {
     host: String,
     port: u16,
@@ -410,6 +430,7 @@ impl Url {
     }
 }
 
+/// Parse the switchboard URL; `https://` is rejected (plain HTTP on Tailnet/LAN only).
 fn parse_url(s: &str) -> Result<Url, String> {
     let s = s.trim();
     if s.starts_with("https://") {
@@ -430,6 +451,7 @@ fn parse_url(s: &str) -> Result<Url, String> {
     Ok(Url { host, port, base: base.trim_end_matches('/').to_string() })
 }
 
+/// Decode an HTTP/1.1 chunked transfer-encoded body.
 fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
@@ -456,6 +478,10 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Hand-rolled HTTP/1.1 request over `TcpStream` (`Connection: close`); returns `(status, body)`.
+///
+/// Tries every resolved address, enforces read/write timeouts and decodes chunked or
+/// `Content-Length` bodies.
 fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
     let addr_str = format!("{}:{}", url.host, url.port);
     let addrs: Vec<_> = addr_str
@@ -538,6 +564,7 @@ fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, time
     Ok((status, String::from_utf8_lossy(&body).to_string()))
 }
 
+/// Best-effort local hostname (`COMPUTERNAME`, `HOSTNAME` or `/etc/hostname`).
 fn hostname() -> String {
     env::var("COMPUTERNAME")
         .or_else(|_| env::var("HOSTNAME"))
@@ -551,6 +578,7 @@ fn hostname() -> String {
 // Args / config (same JSON schema as sphere_bridge.py --install writes)
 // =================================================================================================
 #[derive(Clone, Debug)]
+/// Parsed CLI options plus defaults / config file (same JSON schema as `sphere_bridge.py`).
 struct Args {
     sphere: String,
     system: String,
@@ -609,6 +637,7 @@ impl Default for Args {
     }
 }
 
+/// Overlay values from a saved JSON config file onto `Args` (applied before explicit flags).
 fn apply_config_file(a: &mut Args, path: &str) -> Result<(), String> {
     let text = fs::read_to_string(expand_home(path)).map_err(|e| format!("cannot read config {}: {e}", path))?;
     let j = parse_json(&text).map_err(|e| format!("config {} is not valid JSON: {e}", path))?;
@@ -643,6 +672,7 @@ fn apply_config_file(a: &mut Args, path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Value of a `--flag value` or `--flag=value` option.
 fn flag_value(raw: &[String], i: &mut usize, inline: &Option<String>, name: &str) -> Result<String, String> {
     if let Some(v) = inline {
         return Ok(v.clone());
@@ -651,6 +681,7 @@ fn flag_value(raw: &[String], i: &mut usize, inline: &Option<String>, name: &str
     raw.get(*i).cloned().ok_or_else(|| format!("{} needs a value", name))
 }
 
+/// Parse argv in two passes: locate + apply `--config` as defaults, then apply explicit flags on top.
 fn parse_args(raw: &[String]) -> Result<Args, String> {
     let mut a = Args::default();
     // pass 1: locate --config and apply it as defaults
@@ -716,6 +747,7 @@ fn parse_args(raw: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
+/// The `--help` usage text.
 fn help_text() -> String {
     format!(
         "sphere-bridge {VERSION} (native rust, zero dependencies) - connect a CLI harness to Mother Sphere\n\
@@ -742,7 +774,7 @@ options:\n\
   --wait SEC            inbox long-poll (default 25)   --heartbeat SEC (default 10)\n\
   --verbose / --version\n\
 \n\
-same protocol and config schema as btidge/sphere_bridge.py; {TTL_NOTE}\n"
+same protocol and config schema as bridge/sphere_bridge.py; {TTL_NOTE}\n"
     )
 }
 
@@ -750,22 +782,26 @@ same protocol and config schema as btidge/sphere_bridge.py; {TTL_NOTE}\n"
 // State (compatible with sphere_bridge.py's <state_dir>/<system>.json)
 // =================================================================================================
 #[derive(Clone, Debug, Default)]
+/// One transcript entry (`role`: "user" or "assistant", plus its text).
 struct Turn {
     role: String,
     text: String,
 }
 
 #[derive(Clone, Debug, Default)]
+/// Per-session bridge state: the harness-native conversation id (e.g. Codex thread id) and the bounded transcript.
 struct Session {
     native: Option<String>,
     turns: Vec<Turn>,
 }
 
 #[derive(Clone, Debug, Default)]
+/// The state file content: sessions keyed by bridge session id (`brs_...`).
 struct State {
     sessions: BTreeMap<String, Session>,
 }
 
+/// Load the state file; an absent or unreadable file yields an empty `State`.
 fn load_state(path: &Path) -> State {
     let mut st = State::default();
     let text = match fs::read_to_string(path) {
@@ -796,6 +832,7 @@ fn load_state(path: &Path) -> State {
     st
 }
 
+/// Write the state file atomically (temp file + rename); best effort.
 fn save_state(path: &Path, state: &State) {
     let mut sess_pairs: Vec<(String, J)> = Vec::new();
     for (sid, sess) in &state.sessions {
@@ -824,6 +861,7 @@ fn save_state(path: &Path, state: &State) {
 // Harness output
 // =================================================================================================
 #[derive(Clone, Debug, Default)]
+/// Token / cost usage reported by a harness turn.
 struct Usage {
     input: i64,
     output: i64,
@@ -834,6 +872,7 @@ struct Usage {
 }
 
 #[derive(Clone, Debug, Default)]
+/// Normalized harness output for one turn: reply text, optional usage, native conversation id and error.
 struct Parsed {
     text: String,
     usage: Option<Usage>,
@@ -842,6 +881,7 @@ struct Parsed {
 }
 
 #[derive(Clone, Debug)]
+/// The outcome posted back to the switchboard for one message (`kind` = "reply" | "error").
 struct ReplyOut {
     kind: String,
     text: String,
@@ -849,10 +889,13 @@ struct ReplyOut {
     model: Option<String>,
 }
 
+/// Integer from an optional JSON number (0 when missing or non-numeric).
 fn jint(v: Option<&J>) -> i64 {
     v.and_then(|x| x.as_f64()).map(|n| n as i64).unwrap_or(0)
 }
 
+/// Parse `codex exec --json` JSONL stdout: `thread.started` (native id), `item.completed`
+/// agent messages, `turn.completed` usage and `turn.failed` / `error` messages.
 fn parse_codex(stdout: &str) -> Parsed {
     let mut texts: Vec<String> = Vec::new();
     let mut usage: Option<Usage> = None;
@@ -931,6 +974,7 @@ fn parse_codex(stdout: &str) -> Parsed {
 // =================================================================================================
 // Bridge
 // =================================================================================================
+/// One bridge line: configuration, state, HTTP helpers, harness invocation, transcript memory and the inbox loop.
 struct Bridge {
     a: Args,
     url: Url,
@@ -949,6 +993,7 @@ struct Bridge {
     registered: Arc<AtomicBool>,
 }
 
+/// Result of a registration attempt: `Ok` = registered, `Retry` = transient failure, `Fatal` = rejected (exit code 2).
 enum Reg {
     Ok,
     Retry,
@@ -956,6 +1001,7 @@ enum Reg {
 }
 
 impl Bridge {
+    /// Validate the options, resolve the workspace + state dir, load transcript state and detect the harness version.
     fn new(a: Args) -> Result<Bridge, String> {
         let harness = a.harness.trim().to_ascii_lowercase();
         if !matches!(harness.as_str(), "codex" | "antigravity" | "custom") {
@@ -1030,9 +1076,11 @@ impl Bridge {
         Ok(b)
     }
 
+    /// Log one timestamped line prefixed with the line id to stderr.
     fn log(&self, msg: &str) {
         eprintln!("[{}] [sphere-bridge:{}] {}", now_hms(), self.system, msg);
     }
+    /// Log only when `--verbose` is set.
     fn vlog(&self, msg: &str) {
         if self.a.verbose {
             self.log(msg);
@@ -1040,6 +1088,7 @@ impl Bridge {
     }
 
     // -- executable resolution --------------------------------------------------------------
+    /// The harness executable for the preset (`--bin` overrides codex/agy; custom uses argv[0]).
     fn exe_for_profile(&self) -> String {
         if self.harness == "custom" {
             return self.command_argv.first().cloned().unwrap_or_default();
@@ -1052,6 +1101,8 @@ impl Bridge {
         })
     }
 
+    /// Resolve the executable on PATH; on Windows `.cmd`/`.bat` shims are wrapped in `cmd.exe /d /s /c`
+    /// and flagged as shims.
     fn resolve_exe(&self) -> Result<(Vec<String>, bool), String> {
         let exe = self.exe_for_profile();
         if exe.is_empty() {
@@ -1083,6 +1134,7 @@ impl Bridge {
         Ok((vec![found.to_string_lossy().to_string()], false))
     }
 
+    /// Run `<harness> --version` and keep the first line (best effort; empty for custom).
     fn detect_version(&self) -> String {
         if self.harness == "custom" {
             return String::new();
@@ -1103,6 +1155,7 @@ impl Bridge {
         text.lines().next().map(|l| l.trim().chars().take(80).collect::<String>()).unwrap_or_default()
     }
 
+    /// Whether native Codex thread resume is safe here (never for Windows .cmd/.bat shims).
     fn native_allowed(&self) -> bool {
         if self.harness != "codex" {
             return false;
@@ -1117,6 +1170,7 @@ impl Bridge {
     }
 
     // -- registration --------------------------------------------------------------------------
+    /// Build the POST /register body: card, harness profile, version, cwd, hostname and model catalog.
     fn register_payload(&self) -> J {
         let models: Vec<J> = self
             .models
@@ -1142,6 +1196,7 @@ impl Bridge {
         ])
     }
 
+    /// POST /api/bridge/<id>/register; classifies the result as Ok / Retry / Fatal (e.g. system_exists).
     fn register(&mut self) -> Reg {
         let payload = to_json(&self.register_payload());
         let path = format!("/api/bridge/{}/register", self.system);
@@ -1178,6 +1233,7 @@ impl Bridge {
     }
 
     // -- transcript memory ---------------------------------------------------------------------
+    /// Prefix the most recent transcript turns that fit `history_chars` to a fresh prompt.
     fn with_transcript(sess: &Session, text: &str, history_chars: usize) -> String {
         if sess.turns.is_empty() {
             return text.to_string();
@@ -1205,6 +1261,7 @@ impl Bridge {
         )
     }
 
+    /// Append a user/assistant turn pair and trim the transcript (max 40 turns / ~2x char budget).
     fn remember(sess: &mut Session, text: &str, reply: &str, history_chars: usize) {
         sess.turns.push(Turn { role: "user".into(), text: text.to_string() });
         sess.turns.push(Turn { role: "assistant".into(), text: reply.to_string() });
@@ -1220,6 +1277,8 @@ impl Bridge {
     }
 
     // -- harness invocation ---------------------------------------------------------------------
+    /// Build `(argv_tail, stdin_text)` for one turn per the harness preset (codex fresh/resume,
+    /// antigravity `-p`, custom template).
     fn build_invocation(&self, prompt: &str, model: Option<&str>, native: Option<&str>) -> (Vec<String>, Option<String>) {
         let extra = &self.extra_argv;
         let auto = self.a.auto_approve;
@@ -1279,6 +1338,8 @@ impl Bridge {
         }
     }
 
+    /// Run the harness with a timeout (killing it on expiry), piping stdin/stdout/stderr via helper
+    /// threads; returns the parsed output.
     fn invoke(&self, prompt: &str, model: Option<&str>, native: Option<&str>) -> Result<Parsed, String> {
         let (tail, stdin_text) = self.build_invocation(prompt, model, native);
         let (prefix, _is_cmd) = self.resolve_exe()?;
@@ -1356,6 +1417,7 @@ impl Bridge {
         Ok(p)
     }
 
+    /// Store the updated session state (native id + transcript), save the state file and build the reply outcome.
     fn finish(&mut self, session_id: &str, mut sess: Session, text: &str, p: Parsed, line_model: Option<&str>) -> ReplyOut {
         if let Some(n) = &p.native {
             sess.native = Some(n.clone());
@@ -1371,6 +1433,7 @@ impl Bridge {
         }
     }
 
+    /// Run one harness turn: native resume when possible, falling back to a fresh run with the replayed transcript.
     fn run_harness(&mut self, session_id: &str, text: &str, line_model: Option<&str>) -> Result<ReplyOut, String> {
         let model = line_model.and_then(model_label);
         let sess = self.state.sessions.get(session_id).cloned().unwrap_or_default();
@@ -1393,6 +1456,7 @@ impl Bridge {
         Ok(self.finish(session_id, sess, text, p, line_model))
     }
 
+    /// POST the turn outcome (retries on 5xx / transport errors; re-registers on 404).
     fn post_outcome(&mut self, session_id: &str, outcome: &J) -> bool {
         let path = format!("/api/bridge/{}/sessions/{}/turns", self.system, urlencode(session_id));
         let body = to_json(outcome);
@@ -1420,6 +1484,7 @@ impl Bridge {
         false
     }
 
+    /// Process one inbox work item: run the harness and post the outcome for its message_id.
     fn handle_item(&mut self, item: &J, line_model: Option<&str>) {
         let session_id = item.get("session_id").and_then(|v| v.as_str()).unwrap_or("default").to_string();
         let message_id = item.get("message_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1469,6 +1534,8 @@ impl Bridge {
         self.post_outcome(&session_id, &J::Obj(fields));
     }
 
+    /// Main loop: write the pid file, spawn the adaptive heartbeat thread, register, long-poll the
+    /// inbox and handle items. Returns the process exit code.
     fn run(&mut self) -> i32 {
         self.log(&format!(
             "sphere-bridge {} (native rust) -> {} | system={} harness={} cwd={}{}",
@@ -1548,6 +1615,7 @@ impl Bridge {
     }
 }
 
+/// `provider/id#variant` -> the label the harness CLI expects (`id`).
 fn model_label(refstr: &str) -> Option<String> {
     if refstr.is_empty() {
         return None;
@@ -1559,6 +1627,7 @@ fn model_label(refstr: &str) -> Option<String> {
     })
 }
 
+/// Resolve an executable on `PATH` (PATHEXT-aware on Windows).
 fn find_on_path(exe: &str) -> Option<PathBuf> {
     let path_var = env::var_os("PATH")?;
     let exts: Vec<&str> = if cfg!(windows) {
@@ -1577,6 +1646,8 @@ fn find_on_path(exe: &str) -> Option<PathBuf> {
     None
 }
 
+/// Heartbeat thread: only sends a heartbeat when the inbox long-poll has been quiet for longer
+/// than its own cadence + slack (i.e. while a harness task is running).
 fn heartbeat_loop(
     registered: Arc<AtomicBool>,
     url: Url,
@@ -1606,6 +1677,8 @@ fn heartbeat_loop(
 // =================================================================================================
 // Install / uninstall (per-user service)
 // =================================================================================================
+/// Where the installed binary lives (`~/.local/share/sphere-bridge`, `%LOCALAPPDATA%\sphere-bridge`
+/// on Windows).
 fn default_install_dir() -> PathBuf {
     if cfg!(windows) {
         let base = env::var_os("LOCALAPPDATA")
@@ -1617,15 +1690,18 @@ fn default_install_dir() -> PathBuf {
     }
 }
 
+/// The installed binary file name (`sphere-bridge` / `sphere-bridge.exe`).
 fn exe_name() -> &'static str {
     if cfg!(windows) { "sphere-bridge.exe" } else { "sphere-bridge" }
 }
 
+/// Per-line service / unit name: `sphere-bridge-<system>`.
 fn service_name(system: &str) -> String {
     format!("sphere-bridge-{}", system)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
+/// Quote one ExecStart argument for a systemd unit file when needed.
 fn systemd_quote(arg: &str) -> String {
     if !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || "/._-:+@".contains(c)) {
         arg.to_string()
@@ -1635,11 +1711,13 @@ fn systemd_quote(arg: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
+/// Escape text for a LaunchAgent plist.
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 #[cfg(windows)]
+/// Quote one argument for a Windows command line (backslash/quote rules).
 fn win_quote(arg: &str) -> String {
     if !arg.is_empty() && !arg.contains(' ') && !arg.contains('\t') && !arg.contains('"') {
         arg.to_string()
@@ -1666,10 +1744,13 @@ fn win_quote(arg: &str) -> String {
 }
 
 #[cfg(windows)]
+/// Join argv into a Windows command line.
 fn cmdline_join(argv: &[String]) -> String {
     argv.iter().map(|a| win_quote(a)).collect::<Vec<_>>().join(" ")
 }
 
+/// Run a command capturing `(exit_code, combined_output)`; kills it after `timeout_secs`
+/// (124 on timeout, 127 on spawn failure).
 fn run_quiet(argv: &[String], timeout_secs: u64) -> (i32, String) {
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
@@ -1708,6 +1789,7 @@ fn run_quiet(argv: &[String], timeout_secs: u64) -> (i32, String) {
     }
 }
 
+/// Ask `/api/state` about a line: `Some((harness, online, exists))`, or `None` when unreachable or not registered.
 fn check_line(sphere: &str, system: &str) -> Option<(String, bool, bool)> {
     let url = parse_url(sphere).ok()?;
     let (st, body) = http_request(&url, "GET", "/api/state", None, Duration::from_secs(6)).ok()?;
@@ -1726,6 +1808,7 @@ fn check_line(sphere: &str, system: &str) -> Option<(String, bool, bool)> {
     None
 }
 
+/// Compute `(system, state_dir, config_path)` for an install (keeps the `--config` path when given).
 fn install_paths(a: &Args) -> (String, PathBuf, PathBuf) {
     let system = a.system.trim().to_ascii_lowercase();
     let state_dir = match abs_path(&a.state_dir) {
@@ -1742,6 +1825,7 @@ fn install_paths(a: &Args) -> (String, PathBuf, PathBuf) {
     (system, state_dir, config_path)
 }
 
+/// Serialize the config file the installed service will run from (same schema as sphere_bridge.py).
 fn config_json(a: &Args, system: &str, state_dir: &str, cwd: &str) -> String {
     let opt = |v: &Option<String>| match v {
         Some(s) => J::Str(s.clone()),
@@ -1771,6 +1855,7 @@ fn config_json(a: &Args, system: &str, state_dir: &str, cwd: &str) -> String {
     to_json(&j)
 }
 
+/// Start the bridge detached in the background running from a config file, logging to `log_path`.
 fn spawn_detached(exe: &Path, config: &Path, log_path: &Path) -> Result<(), String> {
     if let Some(parent) = log_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -1816,6 +1901,7 @@ fn spawn_detached(exe: &Path, config: &Path, log_path: &Path) -> Result<(), Stri
     }
 }
 
+/// Guard against killing an unrelated process that reused a stale pid.
 fn looks_like_bridge(pid: u32) -> bool {
     #[cfg(windows)]
     {
@@ -1841,6 +1927,7 @@ fn looks_like_bridge(pid: u32) -> bool {
     }
 }
 
+/// Terminate a pid (best effort; used for detached fallbacks).
 fn kill_pid(pid: u32) {
     #[cfg(windows)]
     {
@@ -1852,6 +1939,8 @@ fn kill_pid(pid: u32) {
     }
 }
 
+/// Implement `--install`: copy the binary, write the config, install + start the per-user service
+/// and verify the line is online. Returns exit code 0 (online), 1 (failed) or 2 (rejected).
 fn install_line(a: &Args) -> i32 {
     let (system, state_dir, config_path) = install_paths(a);
     let install_dir = default_install_dir();
@@ -2069,6 +2158,7 @@ fn install_line(a: &Args) -> i32 {
     0
 }
 
+/// Stop the installed service/pid for a line (runs the platform stop commands, then the pid-file fallback).
 fn stop_line(system: &str, stop_cmds: &[Vec<String>], state_dir: &Path) {
     for c in stop_cmds {
         let (rc, out) = run_quiet(c, 30);
@@ -2087,6 +2177,7 @@ fn stop_line(system: &str, stop_cmds: &[Vec<String>], state_dir: &Path) {
     let _ = fs::remove_file(&pid_path);
 }
 
+/// Implement `--uninstall`: stop the service, remove service files + config and unregister the line.
 fn uninstall_line(a: &Args) -> i32 {
     let (system, state_dir, config_path) = install_paths(a);
     let name = service_name(&system);
@@ -2149,6 +2240,8 @@ fn uninstall_line(a: &Args) -> i32 {
 // =================================================================================================
 // main
 // =================================================================================================
+/// Parse `--help` / `--version` / args and dispatch to install, uninstall or the bridge loop.
+/// Returns the process exit code.
 fn real_main() -> i32 {
     let raw: Vec<String> = env::args().skip(1).collect();
     if raw.iter().any(|a| a == "--help" || a == "-h") {
@@ -2198,6 +2291,7 @@ fn real_main() -> i32 {
     }
 }
 
+/// Process entry point: exit with `real_main()`'s code.
 fn main() {
     std::process::exit(real_main());
 }

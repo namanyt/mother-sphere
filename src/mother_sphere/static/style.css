@@ -1,3 +1,20 @@
+/*
+  Mother Sphere — Link Control theme.
+
+  Sections (in source order):
+    variables / base      theme tokens, page shell grid
+    top bar               brand, link status pill, clock, uptime
+    KPI strip             metric tiles + groups
+    layout / panels       lines · board · activity columns
+    line cards            collapsible cards, plan meters, model button
+    board / canvas        .board-wrap, legend, canvas hover tooltip
+    charts                traffic + reply mini bars
+    activity feed         merged message rows + system rows
+    modal + picker        #detail timeline/modal, #model-picker overlay
+    tooltip               #tip site tooltip engine
+    responsive            <=1280 / <=1080 / <=760 breakpoints
+*/
+
 :root {
   --bg: #070c13;
   --panel: #0c141f;

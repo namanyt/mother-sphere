@@ -9,6 +9,12 @@ from pathlib import Path
 
 @dataclass
 class Settings:
+    """Runtime configuration for the switchboard.
+
+    Only host, port, db_path, seed_path, presence_interval and skill_path are bound to
+    MOTHER_SPHERE_* environment variables (see load_settings); the remaining fields are
+    constructor defaults for the conversation engine and the peer HTTP client.
+    """
     host: str = "0.0.0.0"
     port: int = 5090
     db_path: str = "data/mother-sphere.db"
@@ -26,6 +32,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
+    """Build a Settings instance from the MOTHER_SPHERE_* environment variables."""
     s = Settings()
     env = os.environ
     if env.get("MOTHER_SPHERE_HOST"):

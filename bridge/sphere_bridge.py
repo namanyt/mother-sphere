@@ -84,6 +84,7 @@ def _ensure_stdio() -> None:
 
 
 class HarnessError(Exception):
+    """A harness invocation failed (missing binary, timeout, bad output)."""
     pass
 
 
@@ -148,6 +149,7 @@ def http_json(method: str, url: str, payload=None, timeout: float = 30.0):
 # Output parsers: harness stdout -> {"text", "usage", "native", "error"}
 # ----------------------------------------------------------------------------------------------
 def parse_codex_jsonl(stdout: str) -> dict:
+    """Parse `codex exec --json` JSONL stdout into {text, usage, native, error}."""
     texts: list[str] = []
     usage = None
     native = None
@@ -195,6 +197,7 @@ def parse_codex_jsonl(stdout: str) -> dict:
 
 
 def parse_output(profile: str, stdout: str) -> dict:
+    """Normalize harness stdout for a profile (codex JSONL or plain text)."""
     if profile == "codex":
         return parse_codex_jsonl(stdout)
     return {"text": (stdout or "").strip(), "usage": None, "native": None, "error": None}
@@ -204,7 +207,12 @@ def parse_output(profile: str, stdout: str) -> dict:
 # The bridge
 # ----------------------------------------------------------------------------------------------
 class Bridge:
+    """One bridge line: registers, long-polls for work, runs the harness, posts outcomes and
+    keeps presence (adaptive heartbeat only while a harness task is running).
+    """
     def __init__(self, args: argparse.Namespace):
+        """Validate arguments, resolve the workspace, load transcript state and detect the harness version.
+        """
         self.args = args
         self.sphere = args.sphere.rstrip("/")
         self.system = args.system.strip().lower()
@@ -243,6 +251,7 @@ class Bridge:
     # -- small helpers ---------------------------------------------------------
     @staticmethod
     def _json_list(raw, flag: str) -> list[str]:
+        """Parse a JSON list-of-strings flag or exit with a friendly error."""
         if not raw:
             return []
         try:
@@ -254,6 +263,7 @@ class Bridge:
         return val
 
     def _models_payload(self, raw: str) -> list[dict]:
+        """Turn the comma-separated --models labels into the declared catalog entries."""
         out = []
         for label in raw.split(","):
             label = label.strip()
@@ -262,18 +272,23 @@ class Bridge:
         return out
 
     def log(self, msg: str) -> None:
+        """Log one timestamped, prefixed line to stderr."""
         line = time.strftime("[%H:%M:%S] ") + f"[sphere-bridge:{self.system}] " + _ascii(msg)
         print(line, file=sys.stderr, flush=True)
 
     def vlog(self, msg: str) -> None:
+        """Log only when --verbose is enabled."""
         if self.args.verbose:
             self.log(msg)
 
     def api(self, path: str) -> str:
+        """Absolute switchboard URL for an /api/bridge/... path."""
         return self.sphere + path
 
     # -- state -------------------------------------------------------------------
     def _load_state(self) -> None:
+        """Load per-session transcript state from <state_dir>/<system>.json (start fresh on errors).
+        """
         try:
             with open(self.state_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -285,6 +300,7 @@ class Bridge:
             self.log(f"could not read state file ({e}); starting fresh")
 
     def _save_state(self) -> None:
+        """Atomically write the transcript state file (temp file + os.replace)."""
         try:
             tmp = self.state_path.with_suffix(".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
@@ -295,6 +311,7 @@ class Bridge:
 
     # -- executable resolution ---------------------------------------------------
     def _exe_for_profile(self) -> str:
+        """The executable to invoke for this harness (custom template argv[0] or --bin / preset)."""
         if self.harness == "custom":
             return self.command_argv[0]
         return self.args.bin or PROFILES[self.harness]["bin"]
@@ -325,6 +342,7 @@ class Bridge:
         return prefix, is_cmd
 
     def _detect_version(self) -> str:
+        """Ask the harness CLI for its version string (best effort)."""
         prof = PROFILES[self.harness]
         if not prof["version_cmd"]:
             return ""
@@ -341,6 +359,7 @@ class Bridge:
 
     # -- registration / presence ---------------------------------------------------
     def _register_payload(self) -> dict:
+        """Build the POST /register body (card, profile, version, cwd, hostname, model catalog)."""
         return {
             "introduction": self.introduction,
             "label": self.args.label or self.system,
@@ -353,6 +372,8 @@ class Bridge:
         }
 
     def register(self) -> bool:
+        """Register the line with the switchboard; False on a conflict/rejection (sets fatal for 409).
+        """
         try:
             status, body = http_json(
                 "POST", self.api(f"/api/bridge/{self.system}/register"),
@@ -376,6 +397,9 @@ class Bridge:
         return False
 
     def _heartbeat_loop(self) -> None:
+        """Heartbeat thread: only POSTs a heartbeat when the inbox poll has been quiet for
+        wait + 10 s (i.e. while a harness task is running), keeping presence fresh.
+        """
         interval = max(2.0, float(self.args.heartbeat))
         # the inbox long-poll already refreshes presence while it is polling; only heartbeat once
         # that poll has gone quiet (main loop busy running a harness)
@@ -433,6 +457,7 @@ class Bridge:
         return tail, (None if has_prompt_ph else prompt)
 
     def _invoke(self, prompt: str, model: str | None, native: str | None) -> dict:
+        """Run the harness CLI with a timeout, killing it on expiry; returns normalized output."""
         tail, stdin_text = self.build_invocation(prompt, model, native)
         prefix, _is_cmd = self._resolve_exe(self._exe_for_profile())
         argv = prefix + tail
@@ -463,6 +488,8 @@ class Bridge:
         return res
 
     def _native_allowed(self) -> bool:
+        """Whether native Codex thread resume is safe for this binary (no .cmd/.bat shims on Windows).
+        """
         prof = PROFILES[self.harness]
         if not prof["native_resume"]:
             return False
@@ -476,6 +503,7 @@ class Bridge:
         return True
 
     def _with_transcript(self, state: dict, text: str) -> str:
+        """Prefix the bounded transcript of earlier turns to a fresh prompt."""
         turns = state.get("turns") or []
         if not turns:
             return text
@@ -500,6 +528,7 @@ class Bridge:
         )
 
     def _remember(self, state: dict, text: str, reply: str) -> None:
+        """Append a turn to the session transcript and trim it to --history-chars."""
         turns = state.setdefault("turns", [])
         turns.append({"role": "user", "text": text})
         turns.append({"role": "assistant", "text": reply})
@@ -508,6 +537,8 @@ class Bridge:
             del turns[:2]
 
     def run_harness(self, session_id: str, text: str, line_model: str | None) -> dict:
+        """Run the harness for one item, with native resume when possible and transcript fallback.
+        """
         model = model_label(line_model)
         sessions = self.state.setdefault("sessions", {})
         state = sessions.setdefault(session_id, {"native": None, "turns": []})
@@ -526,6 +557,7 @@ class Bridge:
         return self._finish(state, text, res, line_model)
 
     def _finish(self, state: dict, text: str, res: dict, line_model: str | None) -> dict:
+        """Update the transcript and build the outcome dict (reply/error + usage + model)."""
         reply = res.get("text") or ""
         outcome: dict = {"kind": "reply", "text": reply}
         if res.get("usage"):
@@ -540,6 +572,7 @@ class Bridge:
 
     # -- work handling ------------------------------------------------------------------
     def handle_item(self, item: dict, line_model: str | None) -> None:
+        """Process one work item end to end: run the harness and post the outcome back."""
         session_id = str(item.get("session_id") or "default")
         message_id = str(item.get("message_id") or "")
         text = str(item.get("text") or "")
@@ -564,6 +597,8 @@ class Bridge:
         self.post_outcome(session_id, outcome)
 
     def post_outcome(self, session_id: str, outcome: dict) -> bool:
+        """POST the turn outcome to /api/bridge/<system>/sessions/<sid>/turns (retries a few times).
+        """
         sid_q = urllib.parse.quote(session_id, safe="")
         url = self.api(f"/api/bridge/{self.system}/sessions/{sid_q}/turns")
         for attempt in range(4):
@@ -586,6 +621,7 @@ class Bridge:
 
     # -- main loop ------------------------------------------------------------------------
     def run(self) -> int:
+        """Main loop: register, long-poll the inbox, handle items, re-register on 404."""
         self.log(
             f"sphere-bridge {BRIDGE_VERSION} -> {self.sphere} | system={self.system} harness={self.harness} "
             f"cwd={self.cwd}" + (f" | {self.harness_version}" if self.harness_version else "")
@@ -648,6 +684,7 @@ class Bridge:
 # Self-install: run the line as a per-user background service
 # ----------------------------------------------------------------------------------------------
 def default_install_dir() -> Path:
+    """Where the installed bridge lives (~/.local/share/sphere-bridge, %LOCALAPPDATA% on Windows)."""
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         return Path(base) / "sphere-bridge"
@@ -655,10 +692,12 @@ def default_install_dir() -> Path:
 
 
 def service_name(system: str) -> str:
+    """Per-line service / unit name: sphere-bridge-<system>."""
     return "sphere-bridge-" + system
 
 
 def detect_platform() -> str:
+    """One of 'linux', 'darwin' or 'windows' (other POSIX systems map to linux)."""
     if os.name == "nt":
         return "windows"
     if sys.platform == "darwin":
@@ -750,6 +789,7 @@ def service_plan(*, system: str, cmd: list, config_path: str, state_dir: str, pl
 
 
 def _run_cmd(argv: list, timeout: float = 30.0) -> tuple:
+    """Run a command capturing (rc, combined output); never raises on non-zero exit."""
     try:
         proc = subprocess.run(
             argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
@@ -760,6 +800,7 @@ def _run_cmd(argv: list, timeout: float = 30.0) -> tuple:
 
 
 def _spawn_detached(cmd: list, log_path: str) -> subprocess.Popen:
+    """Start a detached background process writing its output to log_path."""
     lp = Path(log_path)
     lp.parent.mkdir(parents=True, exist_ok=True)
     logf = open(lp, "ab")
@@ -775,6 +816,7 @@ def _spawn_detached(cmd: list, log_path: str) -> subprocess.Popen:
 
 
 def _check_line(sphere: str, system: str):
+    """Ask /api/state whether the line exists and is online; None when unreachable."""
     status, body = http_json("GET", sphere.rstrip("/") + "/api/state", timeout=5.0)
     if status != 200:
         return None
@@ -785,6 +827,7 @@ def _check_line(sphere: str, system: str):
 
 
 def _looks_like_bridge(pid: int) -> bool:
+    """Guard against killing an unrelated process that reused a stale pid."""
     try:
         if os.name != "nt":
             proc_cmd = Path(f"/proc/{pid}/cmdline")
@@ -799,6 +842,7 @@ def _looks_like_bridge(pid: int) -> bool:
 
 
 def _stop_line(system: str, plan: dict, state_dir: Path, *, unregister: bool, sphere: str | None = None) -> list:
+    """Stop the service/pid and optionally unregister the line; returns the actions taken."""
     notes: list[str] = []
     for c in plan.get("stop_commands", []):
         rc, out = _run_cmd(c)
@@ -841,6 +885,7 @@ def _stop_line(system: str, plan: dict, state_dir: Path, *, unregister: bool, sp
 
 
 def _install_paths(args):
+    """Compute (install_dir, config_path, state_dir) for an install."""
     system = args.system.strip().lower()
     state_dir = Path(os.path.expanduser(args.state_dir)).absolute()
     config_path = (
@@ -850,6 +895,9 @@ def _install_paths(args):
 
 
 def install_line(args) -> int:
+    """Implement --install: copy the script, write config, install + start the service and wait
+    until the line is online. Returns 0 (online), 1 (failed/id conflict) or 2 (rejected).
+    """
     system, state_dir, config_path = _install_paths(args)
     install_dir = default_install_dir()
     target_script = install_dir / "sphere_bridge.py"
@@ -980,6 +1028,7 @@ def install_line(args) -> int:
 
 
 def uninstall_line(args) -> int:
+    """Implement --uninstall: stop the service, remove files/config and unregister the line."""
     system, state_dir, config_path = _install_paths(args)
     target_script = default_install_dir() / "sphere_bridge.py"
     cmd = [_service_python(), str(target_script), "--config", str(config_path)]
@@ -1012,6 +1061,7 @@ def uninstall_line(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argparse parser for the bridge CLI."""
     p = argparse.ArgumentParser(
         prog="sphere_bridge.py",
         description="Connect a CLI harness (Codex, Antigravity, or any prompt->reply command) to "
@@ -1059,6 +1109,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _parse_args(argv):
+    """Parse CLI flags merged over the saved --config file (explicit flags win)."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.config:
@@ -1078,6 +1129,7 @@ def _parse_args(argv):
 
 
 def main(argv=None) -> int:
+    """CLI entry point: dispatch --install / --uninstall or run the bridge loop."""
     _ensure_stdio()
     parser, args = _parse_args(argv)
     if args.install or args.uninstall:

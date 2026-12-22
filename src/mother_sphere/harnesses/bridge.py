@@ -39,6 +39,7 @@ class BridgeLine:
         self.last_seen = 0.0
 
     def register(self, *, profile: str, version: str, catalog: list[dict], cwd: str = "", hostname: str = "") -> None:
+        """Store the line's registration card, model catalog and contact info; touches presence."""
         self.profile = profile or "custom"
         self.version = version or ""
         self.catalog = catalog or []
@@ -48,9 +49,11 @@ class BridgeLine:
         self.touch()
 
     def touch(self) -> None:
+        """Mark the bridge as heard from right now."""
         self.last_seen = time.monotonic()
 
     def connected(self, ttl: float = BRIDGE_TTL_S) -> bool:
+        """True while the bridge was heard from within the presence TTL."""
         return self.last_seen > 0 and (time.monotonic() - self.last_seen) <= ttl
 
     async def poll(self, wait_s: float, is_disconnected=None) -> list[dict]:
@@ -93,6 +96,7 @@ class BridgeLine:
         return items
 
     async def record(self, message_id: str, outcome: dict) -> None:
+        """Store a turn outcome for message_id (keeps the newest 200) and wake any waiters."""
         self.outcomes[message_id] = outcome
         while len(self.outcomes) > 200:
             self.outcomes.pop(next(iter(self.outcomes)))
@@ -107,9 +111,11 @@ class BridgeHub:
         self.lines: dict[str, BridgeLine] = {}
 
     def get(self, system_id: str) -> BridgeLine | None:
+        """The live BridgeLine for a system, or None."""
         return self.lines.get(system_id)
 
     def get_or_create(self, system_id: str) -> BridgeLine:
+        """Return the existing BridgeLine or create one."""
         line = self.lines.get(system_id)
         if line is None:
             line = BridgeLine(system_id)
@@ -117,6 +123,7 @@ class BridgeHub:
         return line
 
     def remove(self, system_id: str) -> None:
+        """Drop a line's in-memory state (unregister / takeover / shutdown)."""
         self.lines.pop(system_id, None)
 
 
@@ -154,21 +161,26 @@ def normalize_bridge_models(raw: object, profile: str) -> list[dict]:
 
 
 class BridgeAdapter(HarnessAdapter):
+    """HarnessAdapter over a BridgeLine: enqueues outbound items and reads posted turn outcomes."""
     kind = "bridge"
 
     def __init__(self, system_id: str, hub: BridgeHub, line: BridgeLine | None = None):
+        """Bind to the line's BridgeLine (looked up/created in the hub when not given)."""
         super().__init__(system_id)
         self.hub = hub
         self.line = line or hub.get_or_create(system_id)
 
     # -- presence / plan usage ------------------------------------------------
     async def health(self, timeout: float | None = None) -> dict:
+        """Connected → {'version': ..., 'profile': ...}; otherwise SphereError('peer_offline')."""
         if not self.line.connected():
             raise SphereError("peer_offline", f"{self._label}'s bridge is not connected")
         return {"version": self.line.version or f"bridge:{self.line.profile}", "profile": self.line.profile}
 
     # -- conversation ---------------------------------------------------------
     async def create_session(self, *, title: str, metadata: dict | None = None, model: str | None = None) -> str:
+        """Mint a server-side session id (brs_ + 14 hex); the bridge keys its transcript state by it.
+        """
         # The bridge keeps its harness-native session (Codex thread / transcript) keyed by this id.
         return "brs_" + uuid.uuid4().hex[:14]
 
@@ -176,6 +188,7 @@ class BridgeAdapter(HarnessAdapter):
         self, session_id: str, *, message_id: str, text: str, description: str,
         metadata: dict, delivery: str = "steer",
     ) -> None:
+        """Enqueue a work item for the bridge (requires the bridge to be connected)."""
         if not self.line.connected():
             raise SphereError(
                 "peer_offline",
@@ -188,12 +201,14 @@ class BridgeAdapter(HarnessAdapter):
         })
 
     async def poll_reply(self, session_id: str, message_id: str) -> dict:
+        """Pop the outcome the bridge posted for message_id, or {'kind': 'none'}."""
         outcome = self.line.outcomes.pop(message_id, None)
         if outcome is None:
             return {"kind": "none"}
         return outcome
 
     async def wait_for_activity(self, session_id: str, message_id: str, timeout: float) -> float:
+        """Wait on the line condition until the outcome for message_id arrives or timeout."""
         if message_id in self.line.outcomes:
             return 0.0
         deadline = time.monotonic() + max(0.0, timeout)
@@ -212,12 +227,15 @@ class BridgeAdapter(HarnessAdapter):
 
     # -- model selection ------------------------------------------------------
     async def list_models(self) -> list[dict]:
+        """Copy of the model catalog the bridge declared at registration."""
         return [dict(m) for m in self.line.catalog]
 
     async def default_model_ref(self) -> str | None:
+        """Bridge lines have no instance-default concept (always None)."""
         return None  # no instance-default concept on a bridge line
 
     async def switch_model(self, session_id: str, model_ref: str) -> None:
+        """No-op: the bridge reads the line's current model from every inbox poll."""
         # The bridge reads the line's current model with every inbox poll and passes it to the CLI.
         return None
 

@@ -22,6 +22,10 @@ def _new_thread_id() -> str:
 
 
 class Conversation:
+    """The call engine: threads, delivery, reply correlation, waiting, async settle and guardrails.
+
+    All state is in-process (waiting table, burst counters, settle tasks); CDRs live in Store.
+    """
     def __init__(
         self, store: Store, hub: Hub, registry: Registry, *,
         default_timeout_s: int = 600, max_timeout_s: int = 3600,
@@ -46,6 +50,7 @@ class Conversation:
         self._settlers: dict[str, asyncio.Task] = {}
 
     async def shutdown(self) -> None:
+        """Cancel and await every background settle task."""
         tasks = list(self._settlers.values())
         for t in tasks:
             t.cancel()
@@ -58,6 +63,8 @@ class Conversation:
 
     # -- threads -----------------------------------------------------------
     def ensure_thread(self, sys_one: str, sys_two: str) -> dict:
+        """Return (creating if needed) the persistent thread for a pair of systems, ordered a < b.
+        """
         a, b = sorted((sys_one, sys_two))
         th = self.store.get_thread(a, b, "")
         if th is None:
@@ -71,6 +78,8 @@ class Conversation:
         return "session_a" if system_id == thread["system_a"] else "session_b"
 
     async def _ensure_session(self, thread: dict, system_id: str) -> str:
+        """Return the thread session that lives on system_id, creating it with the line's model if missing.
+        """
         col = self._session_col(thread, system_id)
         sid = thread.get(col)
         if sid:
@@ -170,6 +179,7 @@ class Conversation:
         return fields
 
     def _latency_ms(self, msg: dict) -> int:
+        """Milliseconds between delivery and now (wall clock) — the reply latency."""
         try:
             delivered = datetime.fromisoformat(msg["delivered_at"])
         except Exception:
@@ -177,6 +187,8 @@ class Conversation:
         return int((datetime.now(timezone.utc) - delivered).total_seconds() * 1000)
 
     def _fail(self, mid: str, code: str, text: str) -> dict:
+        """Mark a CDR row failed, publish message.failed and return the caller-facing outcome dict.
+        """
         self.store.update_message(mid, state="failed", error_code=code, error_text=text[:500])
         m = self.store.get_message(mid) or {}
         self.hub.publish("message.failed", message_id=mid, from_sys=m.get("from_sys"), to_sys=m.get("to_sys"), error=code)
@@ -230,6 +242,7 @@ class Conversation:
 
     # -- async settle (replies that arrive after the caller stopped blocking) --------
     def _ensure_settler(self, msg: dict) -> None:
+        """Start a background settle watcher for a message if one is not already running."""
         mid = msg["id"]
         t = self._settlers.get(mid)
         if t is not None and not t.done():
@@ -323,9 +336,12 @@ class Conversation:
 
     # -- caller-facing ask --------------------------------------------------
     def _waiting_add(self, waiter: str, target: str) -> None:
+        """Record that `waiter` is blocked waiting for `target` (drives the caller_waiting guard).
+        """
         self._waiting.setdefault(waiter, set()).add(target)
 
     def _waiting_remove(self, waiter: str, target: str) -> None:
+        """Clear a waiting relationship once the wait is over."""
         s = self._waiting.get(waiter)
         if s:
             s.discard(target)
@@ -334,9 +350,12 @@ class Conversation:
 
     @staticmethod
     def _pair_key(a: str, b: str) -> str:
+        """Unordered pair key 'a--b' for per-pair burst accounting."""
         return "--".join(sorted((a, b)))
 
     def _burst_check(self, from_sys: str, to_sys: str) -> None:
+        """Sliding-window circuit breaker per pair; raises SphereError('burst_limit') when tripped.
+        """
         if self.burst_limit <= 0:
             return
         now = time.monotonic()
@@ -353,6 +372,9 @@ class Conversation:
         self._burst[key] = stamps
 
     def _compute_depth(self, caller_session: str | None) -> int:
+        """Delegation depth: the parent message's depth + 1 when the caller's session belongs to a
+        known message, else 0.
+        """
         if not caller_session:
             return 0
         parent = self.store.find_message_by_session(caller_session)
@@ -365,6 +387,11 @@ class Conversation:
         wait: bool = True, timeout_s: int | None = None, delivery: str = "steer",
         caller_session: str | None = None,
     ) -> dict:
+        """Caller-facing ask: validate input, check the guardrails, deliver the message and
+        optionally wait for its reply (see docs/architecture.md §3 and docs/protocol.md §1).
+
+        Returns the MCP result dict (ok/state/reply/... or ok:false + error code).
+        """
         if from_sys == to_sys:
             return {"ok": False, "error": "self_message", "detail": "you cannot message yourself over mother-sphere"}
         if not message or not message.strip():
@@ -437,6 +464,7 @@ class Conversation:
 
     # -- transcripts & inbox -------------------------------------------------
     def thread_transcript(self, viewer: str, other: str, limit: int = 20) -> list[dict]:
+        """Messages + replies between viewer and other, newest first (agent_thread shape)."""
         a, b = sorted((viewer, other))
         th = self.store.get_thread(a, b, "")
         if not th:
@@ -455,6 +483,7 @@ class Conversation:
         return out
 
     def inbox(self, system_id: str, limit: int = 20) -> list[dict]:
+        """Asynchronously settled messages sent by system_id (agent_inbox shape)."""
         out = []
         for m in self.store.list_inbox_messages(system_id, limit):
             out.append({

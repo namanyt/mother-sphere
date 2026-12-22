@@ -114,25 +114,31 @@ def normalize_models(raw_models: list[dict]) -> list[dict]:
 
 
 class OpenCodeAdapter(HarnessAdapter):
+    """HarnessAdapter over one OpenCode V2 instance (through OpenCodeClient)."""
     kind = "opencode"
 
     def __init__(self, client: OpenCodeClient, system_id: str = ""):
+        """Wrap a configured OpenCodeClient for one line."""
         super().__init__(system_id or client.system_id)
         self.client = client
 
     async def aclose(self) -> None:
+        """Close the peer HTTP client."""
         await self.client.aclose()
 
     # -- presence / plan usage ------------------------------------------------
     async def health(self, timeout: float | None = None) -> dict:
+        """Probe GET /api/info; returns {'version': ...} or raises SphereError."""
         info = await self.client.info(timeout=timeout or 5.0)
         return {"version": str(info.get("version") or "")}
 
     async def usage_limits(self) -> dict | None:
+        """OpenCode Go plan meters + console budgets, or None when unavailable."""
         return await self.client.usage_limits()
 
     # -- conversation ---------------------------------------------------------
     async def create_session(self, *, title: str, metadata: dict | None = None, model: str | None = None) -> str:
+        """Create a session on the peer (passing the selected model when set); returns its id."""
         data = await self.client.create_session(
             title=title, metadata=metadata or {}, model=parse_model_ref(model),
         )
@@ -145,24 +151,30 @@ class OpenCodeAdapter(HarnessAdapter):
         self, session_id: str, *, message_id: str, text: str, description: str,
         metadata: dict, delivery: str = "steer",
     ) -> None:
+        """Deliver a message as an OpenCode synthetic notification (resume: true wakes the agent).
+        """
         await self.client.synthetic(
             session_id, message_id=message_id, text=text, description=description,
             metadata=metadata, delivery=delivery, resume=True,
         )
 
     async def poll_reply(self, session_id: str, message_id: str) -> dict:
+        """Read the session's newest messages and extract the idle-gated reply to message_id."""
         msgs = await self.client.messages(session_id, limit=100, order="desc")
         return extract_reply(msgs, message_id)
 
     async def wait_for_activity(self, session_id: str, message_id: str, timeout: float) -> float:
+        """Block on the peer's wait endpoint until the session idles or the timeout elapses."""
         idle = await self.client.wait(session_id, timeout=timeout)
         return 0.0 if idle else timeout
 
     # -- model selection ------------------------------------------------------
     async def list_models(self) -> list[dict]:
+        """Normalized catalog of the peer's enabled models."""
         return normalize_models(await self.client.list_models())
 
     async def default_model_ref(self) -> str | None:
+        """Canonical ref of the peer's instance-default model, or None."""
         try:
             default = await self.client.default_model()
         except SphereError:
@@ -172,6 +184,7 @@ class OpenCodeAdapter(HarnessAdapter):
         return None
 
     async def switch_model(self, session_id: str, model_ref: str) -> None:
+        """Apply a canonical model ref to an existing session."""
         ref = parse_model_ref(model_ref)
         if ref is None:
             return

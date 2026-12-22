@@ -23,6 +23,9 @@ BRIDGE_PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 
 
 class Registry:
+    """The directory of lines: registry CRUD, self-registration (OpenCode + bridge), presence
+    polling and the per-line harness adapter cache.
+    """
     def __init__(self, store: Store, hub: Hub, *, presence_interval: float = 15.0, http_timeout: float = 10.0,
                  bridge_grace_s: float = 45.0):
         self.store = store
@@ -39,6 +42,8 @@ class Registry:
 
     # -- adapters ------------------------------------------------------------
     def adapter_for(self, system: dict) -> HarnessAdapter:
+        """Return the cached adapter for a system, rebuilding it when harness, URL or password changed.
+        """
         sid = system["id"]
         harness = str(system.get("harness") or "opencode")
         if harness.startswith("bridge"):
@@ -56,6 +61,7 @@ class Registry:
         return self._adapters[sid]
 
     def _drop_adapter(self, sid: str) -> None:
+        """Forget the adapter for a system and close it in the background."""
         self._adapter_keys.pop(sid, None)
         old = self._adapters.pop(sid, None)
         if old is not None:
@@ -65,6 +71,7 @@ class Registry:
                 pass
 
     async def aclose(self) -> None:
+        """Close every cached adapter."""
         for a in list(self._adapters.values()):
             try:
                 await a.aclose()
@@ -75,9 +82,11 @@ class Registry:
 
     # -- registry ----------------------------------------------------------
     def get(self, sid: str) -> dict | None:
+        """Registry lookup by system id."""
         return self.store.get_system(sid)
 
     def list(self) -> list[dict]:
+        """All registered lines."""
         return self.store.list_systems()
 
     async def register(
@@ -202,6 +211,7 @@ class Registry:
         return self.store.get_system(sid)  # type: ignore[return-value]
 
     def unregister(self, system_id: str) -> None:
+        """Remove a line, its bridge state and its adapter; publishes registry.removed."""
         if not self.store.get_system(system_id):
             raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
         self.store.delete_system(system_id)
@@ -210,6 +220,7 @@ class Registry:
         self.hub.publish("registry.removed", system=system_id)
 
     def set_status(self, system_id: str, text: str) -> dict:
+        """Set a line's status line (trimmed to 200 chars); publishes status."""
         if not self.store.get_system(system_id):
             raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
         status = (text or "").strip()[:200]
@@ -219,6 +230,10 @@ class Registry:
 
     # -- presence ----------------------------------------------------------
     async def check_presence(self) -> None:
+        """One presence pass: probe every line, refresh version/latency/plan meters and publish
+        presence when the online flag flips. Bridge lines get a startup grace period so a
+        switchboard restart does not flap them offline before they reconnect.
+        """
         in_grace = (time.monotonic() - self._started) < self.bridge_grace_s
         for s in self.store.list_systems():
             adapter = self.adapter_for(s)
@@ -256,6 +271,7 @@ class Registry:
                 self.hub.publish("presence", system=s["id"], online=ok, latency_ms=latency)
 
     async def presence_loop(self) -> None:
+        """Run check_presence() every presence_interval seconds until cancelled."""
         while True:
             try:
                 await self.check_presence()

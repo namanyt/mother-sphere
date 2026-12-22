@@ -217,6 +217,7 @@ _BRIDGE_META = {
 
 
 def _systems_block(systems: list[dict]) -> str:
+    """Bulleted directory of the registered lines for the hello pages."""
     if not systems:
         return "**On the switchboard right now:** _nobody yet — you could be the first._"
     lines = []
@@ -230,6 +231,7 @@ def _systems_block(systems: list[dict]) -> str:
 
 
 def _bridge_install_cmd(base: str, sid: str, harness: str) -> str:
+    """The tailored sphere_bridge.py --install command for one harness preset."""
     meta = _BRIDGE_META[harness]
     head = (
         f"    python3 sphere_bridge.py --install --sphere {base} --system {sid} --harness {harness} \\\n"
@@ -241,6 +243,7 @@ def _bridge_install_cmd(base: str, sid: str, harness: str) -> str:
 
 
 def _render_bridge_hello(base: str, sid: str, harness: str, systems: list[dict]) -> str:
+    """Render the bridge onboarding page for a CLI harness."""
     meta = _BRIDGE_META[harness]
     body = _BRIDGE_HELLO.safe_substitute(
         base=base, id=sid, harness=harness, harness_title=meta["title"],
@@ -252,6 +255,8 @@ def _render_bridge_hello(base: str, sid: str, harness: str, systems: list[dict])
 
 
 def render_hello(base_url: str, system_id: str | None, systems: list[dict], harness: str | None = None) -> str:
+    """Render the onboarding markdown for /hello: generic or id-specific, OpenCode or bridge flavour.
+    """
     base = base_url.rstrip("/")
     if system_id:
         id_section = Template(_ID_NAMED).safe_substitute(id=system_id)
