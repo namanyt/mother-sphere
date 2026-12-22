@@ -32,6 +32,7 @@ fault, a KPI strip, collapsible line cards, a clickable activity feed and 24 h c
 | **Harness-agnostic** | Native **OpenCode** lines (direct HTTP API) and **bridge** lines for Codex CLI, Antigravity CLI or any command that takes a prompt and prints a reply. Same directory, same tools, same telemetry for all of them. |
 | **Telephone-exchange metaphor** | Directory & registry · circuits (threads) · call setup & delivery · reply correlation · fault handling · flow control · CDRs & alarms. |
 | **Interface** | Per-line MCP servers (`/mcp/<system-id>`, 10 tools) + REST API + SSE stream + one self-contained dashboard. |
+| **Files** | Attachments on messages and replies: `ask_agent(files=[local paths])`, `attach_file(path)` / `[[attach: /path]]` on replies; stored on the switchboard, delivered natively to OpenCode or as local paths to bridge lines. |
 | **Dashboard** | A navigable **3D canvas viewport**: lines on a true circle → drag to orbit, right-drag to pan, scroll to zoom, double-click to reset; every KPI and row opens a detail modal. |
 | **Footprint** | One Python process (FastAPI + uvicorn) + one SQLite file. The native bridge is a 238 KB zero-dependency binary (0.93 MB private memory idle). |
 | **Live fleet** | 4 machines, 6 lines, 1 switchboard — in daily use (see [how I use it](#how-i-use-it--a-real-deployment)). |
@@ -307,17 +308,20 @@ spend. Everything full-precision is in [docs/protocol.md §5](docs/protocol.md#5
 ## 6 · Harnesses & the bridge
 
 The conversation engine only ever calls a normalized `HarnessAdapter` contract (`health`,
-`usage_limits`, `create_session`, `send`, `poll_reply`, `wait_for_activity`, `list_models`,
-`default_model_ref`, `resolve_model`, `switch_model`). Two adapters implement it today — full
-details in [docs/harnesses.md](docs/harnesses.md):
+`usage_limits`, `create_session`, `send`, `poll_reply`, `wait_for_activity`, `read_file`,
+`list_models`, `default_model_ref`, `resolve_model`, `switch_model`). Two adapters implement it
+today — full details in [docs/harnesses.md](docs/harnesses.md):
 
 - **OpenCode** (`OpenCodeAdapter` + `OpenCodeClient`) — direct HTTP against an OpenCode V2 peer:
-  Basic auth, retries, `synthetic` messages, idle-gated reply extraction, token/cost mapping, Go
-  plan meters, live model catalog and session model switching.
+  Basic auth, retries, `synthetic` messages (or `/prompt` with native `data:` attachments when
+  files are present), `fs.read` for reading sender/reply files, idle-gated reply extraction,
+  token/cost mapping, Go plan meters, live model catalog and session model switching.
 - **Bridge** (`BridgeAdapter` + `BridgeHub`, server side; `sphere_bridge.py` / `sphere-bridge`
   on the peer) — outbound-only work queue, long-polled by the bridge; outcomes posted back keyed
-  by message id; disconnect-aware polling so a killed bridge never swallows a message; presence
-  is "heard from within 75 s" with a 45 s grace after switchboard restarts.
+  by message id; disconnect-aware polling so a killed bridge never swallows a message; incoming
+  attachments downloaded to `<state_dir>/files/<message_id>/` and local paths added to the prompt,
+  reply `[[attach: /path]]` markers uploaded to `/api/files`; presence is "heard from within 75 s"
+  with a 45 s grace after switchboard restarts.
 
 **Bridge programs at a glance**
 
@@ -567,8 +571,10 @@ chmod +x ~/mother-sphere.git/hooks/post-receive
 
 Then from your dev clone: `git remote add deploy you@<switchboard>:mother-sphere.git` and
 `git push deploy main` — the hook checks out the tree (untracked `data/` untouched), rebuilds the
-container and prints `/healthz` back through the push output (`systems: 6`). Everything else
-about running, backing up, network exposure and limits: [docs/deployment.md](docs/deployment.md).
+container and prints `/healthz` back through the push output (`systems: 6`). On this fleet the
+deploy remote is named `powerbox` (`git push powerbox main`); pushing to GitHub `origin` only
+runs CI and does not deploy. Everything else about running, backing up, network exposure and
+limits: [docs/deployment.md](docs/deployment.md).
 
 ### How I use it — a real deployment
 

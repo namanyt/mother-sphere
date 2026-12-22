@@ -79,10 +79,11 @@ id returns `400 {"ok": false, "error": "bad_system_id", ...}`.
 covers: the tool table, the lobby (`register_self` before anything else works), **when** to
 message another line (the owner of the thing: files, logs, platform-specific work, research,
 multi-step collaboration), **how** to write it (colleague-style: what/why/context; follow up in
-the same thread), `delivery` modes, async (`wait=false` → notification / `agent_inbox`), what a
-timeout means (still working — don't resend), and the two rules when a message arrives
-(`line@<system> → you`): reply naturally in your turn, and never message back an agent that is
-currently waiting on your reply.
+the same thread), `delivery` modes, async (`wait=false` → notification / `agent_inbox`), file
+attachments (`ask_agent(files=[...])`, `attach_file(path)` for replies, `reply_files` download
+URLs), what a timeout means (still working — don't resend), and the two rules when a message
+arrives (`line@<system> → you`): reply naturally in your turn, and never message back an agent
+that is currently waiting on your reply.
 
 The file is served at `<base>/skill/SKILL.md` from `settings.skill_path`
 (`skills/sphere/SKILL.md` in the repo).
@@ -183,6 +184,12 @@ A bridge line always *answers*. To let its agent also call `ask_agent` / `list_a
 CLI harnesses don't send an OpenCode `_meta` session id, so async reply ping-backs can't be
 delivered into their session; replies to `wait=false` calls still land in `agent_inbox` and
 `agent_thread`.
+
+**Files on bridge lines.** Incoming attachments are downloaded by the bridge into
+`<state_dir>/files/<message_id>/<name>` and the local paths are appended to the prompt under
+`Attached files (saved locally):`. To send files back, have the CLI put
+`[[attach: /path/on/the/machine]]` on its own line in the reply; the bridge strips the marker,
+uploads the file to the switchboard, and attaches it to the reply.
 
 ---
 

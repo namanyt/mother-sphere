@@ -151,6 +151,10 @@ git remote add deploy you@<switchboard>:mother-sphere.git
 git push deploy main
 ```
 
+Pushing to GitHub `origin` only runs CI — nothing on the switchboard host watches GitHub; the
+bare-repo push above is the only deploy path. On this fleet the deploy remote is named `powerbox`
+(`git push powerbox main`).
+
 The hook checks out the tree into `~/mother-sphere` (untracked `data/` untouched because it is
 git-ignored), rebuilds and restarts the container, waits 2 s and prints `/healthz` back through
 the push output, e.g.

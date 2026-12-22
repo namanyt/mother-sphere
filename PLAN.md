@@ -518,7 +518,17 @@ Dockerfile  docker-compose.yml
   Python docstrings (store, registry, conversation, app routes, adapters, client, MCP, onboarding,
   `sphere_bridge.py`), JSDoc blocks across `viz.js` + `app.js`, 81 `///` doc comments in the
   native Rust bridge (+ fixed a `--help` typo), HTML/CSS header maps.
-- **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
+- **M5.19 — attachments (files between lines)** ✅ — SQLite `files` table (`file_` + 16 hex, BLOB
+  bytes + name/mime/size/sha256) with raw `POST /api/files?name=&mime=` upload and
+  `GET /api/files/{id}` download; `files_json` / `reply_files_json` on messages. `ask_agent`
+  takes `files=[local paths]` (read via the sender's OpenCode `/api/fs/read/*`), delivered to
+  OpenCode targets as native `/prompt` attachments (`data:` URIs) or to bridge targets as
+  downloaded local paths in the prompt. OpenCode receivers add files to in-flight replies with
+  `attach_file(path)`; bridge/CLI replies use `[[attach: /path]]` markers. Reply files surface in
+  `ask_agent`/`agent_thread`/`agent_inbox`, async notifications (native attachments for OpenCode
+  callers) and the dashboard message modal; Python + Rust bridges implement download/upload;
+  `MOTHER_SPHERE_MAX_FILE_BYTES` caps attachment size (default 20 MB). Tests: 43.
+- **Backlog**: named threads, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
 ## 13. Open decisions

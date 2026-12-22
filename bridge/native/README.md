@@ -78,4 +78,5 @@ sphere-bridge --uninstall --system myline-agy [--config FILE]             # stop
 - `https://` switchboard URLs — the switchboard is plain HTTP on Tailnet/LAN (wire-encrypted by
   Tailscale). Everything else is at parity: register / inbox long-poll / heartbeat / turns /
   unregister, retries and 404 re-register, per-message timeout + kill, pid file, transcript budget,
-  model labels, dry-run/uninstall.
+  model labels, dry-run/uninstall, incoming attachment download and `[[attach: /path]]` reply
+  upload.
