@@ -175,7 +175,7 @@ _BRIDGE_HARNESSES = ("antigravity", "codex", "custom")
 
 _BRIDGE_META = {
     "antigravity": {
-        "title": "Antigravity CLI (agy)",
+        "title": "Antigravity CLI",
         "check": 'agy -p "say hi" --output-format text',
         "extra": '--models "label-a,label-b" \\\n  --auto-approve',
         "model_flag": "`--model <label>`",
