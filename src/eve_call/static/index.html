@@ -62,27 +62,40 @@
       <section class="panel lines-panel" aria-label="Lines">
         <header class="panel-head"><h2>Lines</h2><span id="line-summary" class="panel-meta">—</span></header>
         <div id="system-cards" class="cards"></div>
+        <footer class="panel-foot">
+          <h3 class="foot-title">Model usage</h3>
+          <div id="model-usage"></div>
+        </footer>
       </section>
 
       <section class="panel board-panel" aria-label="Switchboard">
-        <header class="panel-head"><h2>Switchboard</h2></header>
+        <header class="panel-head"><h2>Switchboard</h2><span id="board-meta" class="panel-meta"></span></header>
         <div class="board-wrap">
           <svg id="graph" viewBox="0 0 800 420" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Mother Sphere link graph"></svg>
           <div id="board-hint" class="board-hint">No lines yet — onboard an Eve at <code>/hello</code></div>
         </div>
-        <div class="traffic">
-          <div class="traffic-head">
-            <span class="traffic-title">Traffic <span class="dim">· messages per hour · last 24 h</span></span>
-            <span id="traffic-peak" class="dim"></span>
+        <div id="routes" class="routes"></div>
+        <div class="charts">
+          <div class="chart">
+            <div class="chart-head"><span class="chart-title">Traffic <span class="dim">· messages / hour · last 24 h</span></span><span id="traffic-peak" class="dim chart-meta"></span></div>
+            <div id="traffic-bars" class="mini-bars" aria-hidden="true"></div>
+            <div class="chart-axis" aria-hidden="true"><span>24 h ago</span><span>18 h</span><span>12 h</span><span>6 h</span><span>now</span></div>
           </div>
-          <div id="traffic-bars" class="traffic-bars" aria-hidden="true"></div>
-          <div class="traffic-axis" aria-hidden="true"><span>24 h ago</span><span>18 h</span><span>12 h</span><span>6 h</span><span>now</span></div>
+          <div class="chart">
+            <div class="chart-head"><span class="chart-title">Replies <span class="dim">· last 14 answered</span></span><span id="replies-peak" class="dim chart-meta"></span></div>
+            <div id="reply-bars" class="mini-bars" aria-hidden="true"></div>
+            <div class="chart-axis" aria-hidden="true"><span>older</span><span>newest</span></div>
+          </div>
         </div>
       </section>
 
       <section class="panel activity-panel" aria-label="Activity">
         <header class="panel-head"><h2>Activity</h2><span class="panel-meta live"><span class="live-dot"></span>Live</span></header>
         <div id="feed" class="feed"></div>
+        <footer class="panel-foot">
+          <h3 class="foot-title">Lifetime</h3>
+          <dl id="lifetime" class="facts"></dl>
+        </footer>
       </section>
     </main>
   </div>

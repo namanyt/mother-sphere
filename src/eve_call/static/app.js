@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const SVG_NS = "http://www.w3.org/2000/svg";
 
-  const state = { systems: [], stats: {}, started_at: null, nodes: {}, graphSig: "" };
+  const state = { systems: [], stats: {}, recent: [], started_at: null, lastTs: null, nodes: {}, graphSig: "" };
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -147,7 +147,7 @@
     $("k-spend").textContent = fmtCost(st.total_cost_usd);
   }
 
-  // ---------------- traffic chart ----------------
+  // ---------------- charts, routes, usage blocks ----------------
   function renderTraffic() {
     const hourly = (state.stats || {}).hourly || [];
     const counts = hourly.map((h) => h.count || 0);
@@ -160,6 +160,87 @@
       const when = esc(String(h.hour || "").replace("T", " ")) + ":00";
       return `<div class="bar${c ? "" : " zero"}" style="height:${Math.max(2, pct)}%" title="${when} — ${c} message${c === 1 ? "" : "s"}"></div>`;
     }).join("");
+  }
+
+  function renderReplies() {
+    const msgs = (state.recent || [])
+      .filter((m) => m.state === "answered" && m.latency_ms != null)
+      .slice(0, 14)
+      .reverse();
+    const vals = msgs.map((m) => m.latency_ms);
+    const max = Math.max(1, ...vals);
+    const sorted = vals.slice().sort((a, b) => a - b);
+    const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+    $("replies-peak").textContent = vals.length ? `max ${fmtLat(max)} · median ${fmtLat(median)}` : "";
+    $("reply-bars").innerHTML = vals.length
+      ? msgs.map((m) => {
+          const pct = Math.round((m.latency_ms / max) * 100);
+          const tip = `${(m.created_at || "").slice(11, 19)} · ${m.from} → ${m.to} · ${fmtLat(m.latency_ms)}`;
+          return `<div class="bar" style="height:${Math.max(3, pct)}%" title="${esc(tip)}"></div>`;
+        }).join("")
+      : `<div class="chart-empty">No answered messages yet</div>`;
+  }
+
+  function renderRoutes() {
+    const routes = Object.values((state.stats || {}).by_route || {});
+    if (!routes.length) {
+      $("routes").innerHTML = `<div class="routes-empty">No routes yet — one appears after the first message between two lines.</div>`;
+      return;
+    }
+    $("routes").innerHTML = routes.map((r) => `<div class="route-card" title="Route statistics — calls · answered · failed · average reply time">
+      <span class="route-name">${esc(r.route || "")}</span>
+      <span class="rs"><b>${r.calls}</b> calls</span>
+      <span class="rs"><b>${r.answered}</b> answered</span>
+      ${r.failed ? `<span class="rs bad"><b>${r.failed}</b> failed</span>` : ""}
+      <span class="rs"><b>${r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</b> avg reply</span>
+    </div>`).join("");
+  }
+
+  function renderModels() {
+    const bm = (state.stats || {}).by_model || {};
+    const rows = Object.entries(bm).sort((a, b) => (b[1].calls || 0) - (a[1].calls || 0));
+    if (!rows.length) {
+      $("model-usage").innerHTML = `<div class="empty-note">No replies yet — model usage appears after the first answer.</div>`;
+      return;
+    }
+    $("model-usage").innerHTML = rows.map(([key, m]) => {
+      const idx = key.indexOf("/");
+      const prov = idx > 0 ? key.slice(0, idx) : "";
+      const mid = idx > 0 ? key.slice(idx + 1) : key;
+      const tok = (m.tokens_in || 0) + (m.tokens_out || 0);
+      const tip = `${key} — ${m.calls} replies · ${m.tokens_in || 0} in / ${m.tokens_out || 0} out tokens · ${fmtCost(m.cost_usd)}`;
+      return `<div class="mu-row" title="${esc(tip)}">
+        <span class="mu-name">${esc(mid)}<span class="mu-prov">${esc(prov)}</span></span>
+        <span class="mu-num">${m.calls}×</span>
+        <span class="mu-num">${fmtTokens(tok)}</span>
+        <span class="mu-num">${fmtCost(m.cost_usd)}</span>
+      </div>`;
+    }).join("");
+  }
+
+  function renderLifetime() {
+    const st = state.stats || {};
+    const facts = [
+      ["Messages", `${st.messages_total ?? "—"}`, "All messages ever created (including failed attempts)"],
+      ["Answered", `${st.answered ?? "—"}`, "Messages that received a reply"],
+      ["Faults", `<span class="${(st.failed || 0) > 0 ? "bad" : ""}">${st.failed ?? 0}</span>`, "Failed messages — delivery errors or failed turns"],
+      ["Threads", `${st.threads ?? "—"}`, "Conversation threads (one per pair of lines)"],
+      ["Tokens", fmtTokens(st.total_tokens || 0), `All replies — input ${st.total_input_tokens || 0} · output ${st.total_output_tokens || 0}`],
+      ["Cache read", fmtTokens(st.total_cache_read_tokens || 0), "Tokens served from the prompt cache"],
+      ["Waiting time", `${Number(st.minutes_of_use || 0).toFixed(1)} min`, "Total time spent waiting for replies (minutes of use)"],
+      ["Spend", fmtCost(st.total_cost_usd), "Model cost across all replies"],
+    ];
+    $("lifetime").innerHTML = facts.map(([k, v, t]) => `<div title="${esc(t)}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("");
+  }
+
+  function renderBoardMeta() {
+    const sys = state.systems || [];
+    const routes = Object.keys((state.stats || {}).by_route || {}).length;
+    const parts = [];
+    if (sys.length) parts.push(`${sys.length} line${sys.length === 1 ? "" : "s"}`);
+    if (routes) parts.push(`${routes} route${routes === 1 ? "" : "s"}`);
+    parts.push(state.lastTs ? `last activity ${String(state.lastTs).slice(11, 19)}` : "no activity yet");
+    $("board-meta").textContent = parts.join(" · ");
   }
 
   // ---------------- line cards ----------------
@@ -430,12 +511,20 @@
   function applyState(d) {
     state.systems = d.systems || [];
     state.stats = d.stats || {};
+    state.recent = d.recent || [];
     state.started_at = d.started_at || state.started_at;
-    (d.events || []).forEach(feedEvent);
+    const evs = d.events || [];
+    evs.forEach(feedEvent);
+    if (evs.length && evs[evs.length - 1].ts) state.lastTs = evs[evs.length - 1].ts;
     trimFeed();
     renderSystems();
     renderKpis();
     renderTraffic();
+    renderReplies();
+    renderRoutes();
+    renderModels();
+    renderLifetime();
+    renderBoardMeta();
     renderGraph();
     renderFeed();
     tickClock();
@@ -456,9 +545,11 @@
 
   function handleEvent(ev) {
     if (ev.type === "hello") { scheduleRefresh(40); return; }
+    if (ev.ts) state.lastTs = ev.ts;
     feedEvent(ev);
     trimFeed();
     renderFeed();
+    renderBoardMeta();
     if (ev.type === "message.sent") pulse(ev.from_sys, ev.to_sys, false);
     if (ev.type === "message.reply") pulse(ev.to_sys, ev.from_sys, true);
     if (ev.type === "line.model") { delete models.cache[ev.system]; scheduleRefresh(80); return; }
