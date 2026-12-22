@@ -24,14 +24,15 @@ on a Tailnet/LAN.
 
 ### Topbar
 Brand, link-status pill (`Loading…` → `All links nominal` / `N links down` / `No lines`), clock
-(local time, ticked every second) and uptime (since the switchboard process started, from
-`/api/state.started_at`).
+(configured `MOTHER_SPHERE_TIMEZONE`, or local browser time when unset; ticked every second) and
+uptime (since the switchboard process started, from `/api/state.started_at`). All timestamps in
+the dashboard (feed rows, modals, tooltips, charts) use the same timezone.
 
 ### KPI strip
 
 | KPI | Definition | Click opens |
 | --- | --- | --- |
-| **Messages today** | CDR rows whose `created_at` starts with today's UTC date | list of today's messages (`/api/messages?since=<date>`), chips per state |
+| **Messages today** | CDR rows whose `created_at` falls on today's date in the effective timezone (configured `MOTHER_SPHERE_TIMEZONE`, or the browser's local zone) | list of today's messages (`/api/messages?since=<date>&tz=<zone>`), chips per state |
 | **ASR** | answer seizure ratio = `answered ÷ messages_total` | ASR modal: answered/failed/in-flight counts, failures by cause, recent failures |
 | **Avg reply** | mean reply latency (`latency_ms`) — the telecom "ACD" | reply latency modal: avg, P50, P95, max, waiting time, slowest recent replies |
 | **P95 reply** | 95th percentile latency (linear interpolation, see [protocol §5](protocol.md#5--telemetry-schema)) | same latency modal |
@@ -66,12 +67,12 @@ has a tooltip (replies, tokens in/out, spend) and opens the model detail modal.
 
 ### Switchboard panel (canvas + charts)
 
-The header meta shows `N lines · R routes · last activity HH:MM:SS` where `R` counts routes whose
-two endpoints both still exist (live routes). The canvas fills the `.board-wrap` (flex-grown;
+The header meta shows `N lines · R routes · last activity HH:MM:SS` (effective display timezone)
+where `R` counts routes whose two endpoints both still exist (live routes). The canvas fills the `.board-wrap` (flex-grown;
 ~568 px tall at 1296×886, ~682 px at 1600×1000, 280 px at ≤760 px). Below it two charts:
 
-- **Traffic · per hour · 24 h** — the 24 `hourly` buckets as bars (tooltip: hour + count), meta
-  `N in 24 h · peak K/h`.
+- **Traffic · per hour · 24 h** — the 24 `hourly` buckets as bars (tooltip: local hour + zone +
+  count), meta `N in 24 h · peak K/h`.
 - **Replies · last 14** — the 14 most recent answered messages' latencies, oldest → newest bars
   (tooltip: time · route · latency), meta `max … · median …`.
 
@@ -167,6 +168,15 @@ flowchart LR
 | `fmtLat(ms)` | `< 1000` → `450 ms`; else `24.1 s` (1 decimal); `null` → `—` |
 | `fmtTokens(n)` | `≥ 1e6` → `800.60k`-style `M` with 2 decimals; `≥ 1e3` → one-decimal `k`; else raw |
 | `fmtCost(c)` | `$0` when zero; `< $0.01` → 4 decimals; else 2 decimals |
+| `fmtClock(t)` | `HH:MM:SS` in the effective display timezone (configured `MOTHER_SPHERE_TIMEZONE`, else browser local) |
+| `fmtDate(t)` | `YYYY-MM-DD` in the effective display timezone |
+| `fmtDateTime(t)` | `YYYY-MM-DD HH:MM:SS <zone>` in the effective display timezone (`—` when missing) |
+| `fmtReset(t)` | `Weekday HH:MM` reset time in the effective display timezone |
+
+Stored and API timestamps remain UTC ISO strings; only the dashboard display converts them.
+`state.timezone` (from `/api/state.timezone`) selects a configured IANA zone; when it is empty the
+page uses the browser's local timezone and passes it as `?tz=` so server-side `messages_today` and
+`hourly` buckets match the displayed clock.
 
 ---
 

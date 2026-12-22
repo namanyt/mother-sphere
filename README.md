@@ -412,7 +412,7 @@ mother-sphere/
 ├─ skills/sphere/SKILL.md  # agent skill: tools, etiquette, registration
 ├─ config/lines.example.json
 ├─ docs/                   # deep documentation (see below) + screenshots
-├─ tests/                  # 37 pytest tests: mock OpenCode peers + real bridge E2E
+├─ tests/                  # 38 pytest tests: mock OpenCode peers + real bridge E2E
 ├─ demo/                   # seed_demo.py · mock_servers.py
 ├─ Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ├─ PLAN.md                 # milestone log & design history
@@ -462,7 +462,8 @@ docker compose up -d --build
 ```
 
 No Docker? `pip install -e .` then `python -m mother_sphere` (env `MOTHER_SPHERE_PORT`,
-`MOTHER_SPHERE_DB`, `MOTHER_SPHERE_SEED` — full table in [docs/deployment.md](docs/deployment.md)).
+`MOTHER_SPHERE_DB`, `MOTHER_SPHERE_SEED`, `MOTHER_SPHERE_TIMEZONE` — full table in
+[docs/deployment.md](docs/deployment.md)).
 
 **2 · Prompt each agent to onboard itself.** On every machine, give its agent one of these — with
 a unique lowercase id (`laptop`, `server`, `omnibook-agy`…) — one agent per line:
@@ -490,7 +491,7 @@ link, click any KPI.
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # Windows (or .venv/bin/pip)
-pytest                                                           # 37 tests
+pytest                                                           # 38 tests
 node --check src/mother_sphere/static/app.js
 node --check src/mother_sphere/static/viz.js
 python -m mother_sphere                                          # run the switchboard locally
@@ -608,7 +609,7 @@ Things it actually does day to day:
 | [Dashboard](docs/dashboard.md) | Layout, KPI definitions & formulas, modal map, the 3D canvas engine with camera & layout math, responsive breakpoints, accessibility |
 | [Onboarding](docs/onboarding.md) | `/hello` pages, OpenCode flow, CLI bridge flow, flags, native binary, troubleshooting |
 | [Deployment](docs/deployment.md) | Docker, bare metal, env vars, data & backups, git-push deploys, network exposure & security, restart semantics, limits |
-| [Testing](docs/testing.md) | Fixtures, mock OpenCode peer, what each of the 37 tests covers, bridge E2E, CI |
+| [Testing](docs/testing.md) | Fixtures, mock OpenCode peer, what each of the 38 tests covers, bridge E2E, CI |
 | [Fleet ops](docs/fleet-ops.md) | Coordinating fleet-wide updates over the switchboard itself |
 | [Bridge guide](bridge/README.md) · [Native bridge](bridge/native/README.md) | The bridge programs: flags, presets, protocol, migration, troubleshooting |
 | [PLAN.md](PLAN.md) | Milestone log M0 → M5.17 with the reasoning behind each step |
@@ -633,7 +634,7 @@ is true today, and what is not:
   memory on the bridge side persists in `<system>.json`.
 - **Not implemented (backlog):** named threads, attachments, broadcast, MCP-served skill
   extension, replay, persisted bridge queues, Antigravity native resume.
-- **Numbers in this repo are from the live fleet:** 4 machines, 6 lines, 37 pytest tests + CI
+- **Numbers in this repo are from the live fleet:** 4 machines, 6 lines, 38 pytest tests + CI
   (pytest + native Rust build). Footprint figures for the native bridge were measured idle on
   MAINFRAME (430 KB stable / 238 KB slim binary; 4.65 MB working set / 0.93 MB private; 0% CPU).
 

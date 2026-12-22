@@ -247,12 +247,14 @@ Removes this line from the registry, drops its adapter and bridge state, publish
 
 ### `GET /api/state`
 
-The dashboard snapshot. Fields:
+The dashboard snapshot. Optional `?tz=<IANA name>` supplies the browser's timezone for
+`stats.messages_today` and `stats.hourly` when `MOTHER_SPHERE_TIMEZONE` is unset. Fields:
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `service`, `version` | string | `"mother-sphere"`, `"0.1.0"` |
 | `now`, `started_at` | ISO string | current UTC time, process start |
+| `timezone` | string or null | configured display timezone (`MOTHER_SPHERE_TIMEZONE`); null = browser local |
 | `systems` | array | lines: `id`, `label`, `introduction`, `tags`, `online`, `latency_ms`, `last_seen_at`, `status`, `oc_version`, `harness`, `model`, `plan`, `plan_at`, `registered_at` |
 | `recent` | array | 50 newest messages in **brief** shape (text/reply/error trimmed to 300 chars) |
 | `events` | array | 120 newest persisted events, chronological |
@@ -269,6 +271,9 @@ The dashboard snapshot. Fields:
 ```
 
 ### `GET /api/stats`
+
+Optional `?tz=<IANA name>` behaves like `/api/state?tz=` (configured `MOTHER_SPHERE_TIMEZONE`
+wins; unset with no `tz` = UTC).
 
 ```json
 {"ok": true, "service": "mother-sphere", "generated_at": "…", "uptime_s": 3600,
@@ -296,7 +301,8 @@ Query parameters:
 | Param | Meaning |
 | --- | --- |
 | `state` | comma-separated states, e.g. `failed` or `created,delivered,awaiting` |
-| `since` | ISO prefix lower bound on `created_at` (string `>=`), e.g. today's UTC date `2026-12-22` |
+| `since` | lower bound on `created_at`: a date `YYYY-MM-DD` (midnight in the effective timezone) or an ISO datetime |
+| `tz` | browser timezone (IANA name) used to interpret a date-only `since` when `MOTHER_SPHERE_TIMEZONE` is unset |
 | `limit` | 1–500 (default 100) |
 
 Scans the newest 5000 CDR rows newest-first and returns matching rows in the brief shape:
@@ -490,7 +496,7 @@ table:
 | Field | Meaning |
 | --- | --- |
 | `messages_total` | all CDR rows |
-| `messages_today` | rows whose `created_at` starts with today's UTC date |
+| `messages_today` | rows whose `created_at` falls on today's date in the effective timezone (configured `MOTHER_SPHERE_TIMEZONE`, else `?tz=`, else UTC) |
 | `threads` | `threads` row count |
 | `answered`, `failed`, `awaiting`, `pending` | counts by state (`pending` = `created` + `delivered`) |
 | `in_flight` | `pending + awaiting` |
@@ -504,7 +510,7 @@ table:
 | `total_cost_usd` | cost sum, 6 decimals |
 | `minutes_of_use` | `sum(latency_ms) / 60000`, 2 decimals |
 | `systems_registered`, `systems_online` | line counts |
-| `hourly` | 24 buckets `{hour: "YYYY-MM-DDTHH", count}` UTC ending at the current hour |
+| `hourly` | 24 buckets `{hour: "YYYY-MM-DDTHH", count}` in the effective timezone ending at the current hour |
 | `by_system` | per line: `sent`, `received`, `answered_out`, `failed_out`, `answered_in`, `failed_in`, `tokens_in`, `tokens_out`, `cost_usd`, `avg_latency_ms` |
 | `by_route` | per unordered pair key `a--b`: `route` (`"a ⇄ b"`), `calls`, `answered`, `failed`, `avg_latency_ms` |
 | `by_model` | per model key `provider/id`: `model`, `calls`, `tokens_in`, `tokens_out`, `cost_usd` |

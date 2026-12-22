@@ -430,10 +430,10 @@ flowchart TB
 
 | File | Lines | Responsibility |
 | --- | --- | --- |
-| `src/mother_sphere/app.py` | ~510 | FastAPI app factory, lifespan, every HTTP/SSE route, `MCPDispatcher` mounted at `/mcp`, `/hello`, `/skill`, `/bridge`, static serving |
+| `src/mother_sphere/app.py` | ~609 | FastAPI app factory, lifespan, every HTTP/SSE route, `MCPDispatcher` mounted at `/mcp`, `/hello`, `/skill`, `/bridge`, static serving |
 | `src/mother_sphere/conversation.py` | ~534 | Call engine: threads, delivery, `wait_reply`, settle watcher, caller notification, `ask`, transcripts, inbox, model listing/setting |
 | `src/mother_sphere/registry.py` | ~266 | Directory: register/update (OpenCode + bridge), unregister, status, presence loop, adapter cache |
-| `src/mother_sphere/store.py` | ~518 | SQLite schema + CRUD, events, `stats()` aggregation (ASR/ACD/percentiles/routes/models/tokens) |
+| `src/mother_sphere/store.py` | ~564 | SQLite schema + CRUD, events, `stats()` aggregation (ASR/ACD/percentiles/routes/models/tokens) |
 | `src/mother_sphere/mcp_servers.py` | ~213 | `build_system_server(system_id, core)`: one `MCPServer` per line, 9 tools, lobby gate, `_meta` session extraction |
 | `src/mother_sphere/onboarding.py` | ~271 | Markdown `/hello` templates (OpenCode flow + bridge-harness flow) |
 | `src/mother_sphere/opencode_client.py` | ~143 | Async httpx client for one peer's OpenCode V2 API: auth, fault mapping, retries |
@@ -441,21 +441,21 @@ flowchart TB
 | `src/mother_sphere/harnesses/opencode.py` | ~178 | OpenCode adapter: reply extraction (idle-gated), usage mapping, catalog normalization |
 | `src/mother_sphere/harnesses/bridge.py` | ~253 | Bridge adapter/hub: outbound queue, outcomes, long-poll, disconnect handling |
 | `src/mother_sphere/hub.py` | ~44 | Event bus + ring buffer + persistence sink |
-| `src/mother_sphere/config.py` | ~73 | `Settings` dataclass, env loading, seed loading |
+| `src/mother_sphere/config.py` | ~83 | `Settings` dataclass, env loading, seed loading |
 | `src/mother_sphere/errors.py` | ~17 | `SphereError` + `error_payload` |
 | `src/mother_sphere/static/viz.js` | ~675 | `SphereViz` — 3D viewport canvas engine |
-| `src/mother_sphere/static/app.js` | ~1085 | Dashboard logic: state, SSE, feed, KPIs, charts, modals, tooltips, model picker, canvas glue |
+| `src/mother_sphere/static/app.js` | ~1265 | Dashboard logic: state, SSE, feed, KPIs, charts, modals, tooltips, model picker, canvas glue |
 | `src/mother_sphere/static/index.html` / `style.css` | ~125 / ~350 | Single-page shell and theme |
 | `bridge/sphere_bridge.py` | ~1100 | Single-file stdlib bridge (Python 3.8+): loop, harness presets, `--install`/`--uninstall` |
 | `bridge/native/src/main.rs` | ~2200 | Zero-dependency Rust bridge (`sphere-bridge` 2.0.0): HTTP/1.1 client, JSON, parity + installers |
 | `skills/sphere/SKILL.md` | ~110 | Agent-facing skill: tools, etiquette, registration |
-| `tests/` | ~1200 | 37 pytest tests: in-process app, mock OpenCode peers, real bridge subprocess E2E |
+| `tests/` | ~1250 | 38 pytest tests: in-process app, mock OpenCode peers, real bridge subprocess E2E |
 
 ---
 
 ## 12 · Configuration
 
-All tunables live in `config.Settings`. Only these six are bound to environment variables in
+All tunables live in `config.Settings`. Only these seven are bound to environment variables in
 `load_settings()`:
 
 | Setting | Default | Environment variable | Meaning |
@@ -466,6 +466,7 @@ All tunables live in `config.Settings`. Only these six are bound to environment 
 | `seed_path` | `config/lines.json` | `MOTHER_SPHERE_SEED` | optional first-boot seed (empty string disables) |
 | `presence_interval` | `15.0` s | `MOTHER_SPHERE_PRESENCE_INTERVAL` | presence / plan-meter poll cadence |
 | `skill_path` | `skills/sphere/SKILL.md` | `MOTHER_SPHERE_SKILL_PATH` | file served at `/skill/SKILL.md` |
+| `timezone` | unset | `MOTHER_SPHERE_TIMEZONE` | IANA timezone for dashboard timestamps and day/hour stats (unset = browser local for display, UTC for stats) |
 
 The remaining fields are constructor defaults (edit `Settings` or pass a `Settings(...)` instance
 to `create_app`):

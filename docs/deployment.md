@@ -70,6 +70,7 @@ Defaults: DB `data/mother-sphere.db`, seed `config/lines.json` (ignored when mis
 | `MOTHER_SPHERE_SEED` | `config/lines.json` | optional first-boot seed file; empty string disables seeding |
 | `MOTHER_SPHERE_PRESENCE_INTERVAL` | `15.0` | presence / plan-meter poll interval (seconds) |
 | `MOTHER_SPHERE_SKILL_PATH` | `skills/sphere/SKILL.md` | file served at `/skill/SKILL.md` |
+| `MOTHER_SPHERE_TIMEZONE` | unset | IANA timezone (e.g. `Asia/Kolkata`) for dashboard timestamps and day/hour stats; unset = browser local time for display, UTC for stats |
 
 Other tunables (`max_depth`, `burst_limit`, `burst_window_s`, `settle_timeout_s`,
 `default_timeout_s`, `max_timeout_s`, `http_timeout`, `notify_async`) are `Settings` dataclass

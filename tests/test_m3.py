@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -105,6 +107,41 @@ async def test_api_messages_filters_and_brief_shape(env):
         assert (await hc.get("/api/messages", params={"since": "2099-01-01"})).json()["count"] == 0
         one = (await hc.get("/api/messages", params={"limit": 1})).json()
         assert len(one["messages"]) == 1 and one["messages"][0]["id"] == ok["message_id"]
+
+
+async def test_dashboard_timezone(env):
+    """Timezone config + ?tz=: state.timezone, date-only /api/messages since, hourly bucket keys."""
+    await register(env, "mainframe", "mainframe")
+    store = env["core"].store
+    store.insert_message({
+        "id": "msg_spctz1", "thread_id": "spcth_tz", "from_sys": "mainframe", "to_sys": "mainframe",
+        "text": "tz boundary", "delivery": "steer", "state": "answered",
+        "created_at": "2000-01-01T20:00:00+00:00",
+    })
+    store.insert_message({
+        "id": "msg_spctz2", "thread_id": "spcth_tz", "from_sys": "mainframe", "to_sys": "mainframe",
+        "text": "now", "delivery": "steer", "state": "answered",
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    })
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        snap = (await hc.get("/api/state")).json()
+        assert "timezone" in snap and snap["timezone"] is None
+
+        # date-only `since` is midnight in the effective timezone: 2000-01-02 00:00 IST = 2000-01-01 18:30 UTC
+        utc = (await hc.get("/api/messages", params={"since": "2000-01-02"})).json()
+        assert all(m["id"] != "msg_spctz1" for m in utc["messages"])
+        ist = (await hc.get("/api/messages", params={"since": "2000-01-02", "tz": "Asia/Kolkata"})).json()
+        assert any(m["id"] == "msg_spctz1" for m in ist["messages"])
+
+        expected_ist_hour = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%dT%H")
+        snap_ist = (await hc.get("/api/state", params={"tz": "Asia/Kolkata"})).json()
+        assert snap_ist["stats"]["hourly"][-1]["hour"] == expected_ist_hour
+
+        # configured timezone wins over the browser ?tz= fallback
+        env["core"].settings.timezone = "Asia/Kolkata"
+        snap_cfg = (await hc.get("/api/state", params={"tz": "America/New_York"})).json()
+        assert snap_cfg["timezone"] == "Asia/Kolkata"
+        assert snap_cfg["stats"]["hourly"][-1]["hour"] == expected_ist_hour
 
 
 async def test_fail_unresolved_marks_stale_pending_messages(env):

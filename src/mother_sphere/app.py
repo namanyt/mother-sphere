@@ -9,6 +9,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -160,8 +161,47 @@ def brief_message(m: dict) -> dict:
     }
 
 
-def build_state(core: Core, started_at: str) -> dict:
-    """Dashboard snapshot: systems, the 50 newest messages (brief), 120 events and stats."""
+def _resolve_timezone(settings: Settings, tz_param: str | None = None) -> str:
+    """Effective timezone for server-side day/hour stats: configured setting, then ?tz=, else UTC."""
+    for candidate in (settings.timezone, tz_param):
+        name = (candidate or "").strip()
+        if name:
+            try:
+                ZoneInfo(name)
+                return name
+            except Exception:
+                continue
+    return "UTC"
+
+
+def _parse_since(since: str | None, tz_name: str) -> datetime | None:
+    """Parse an /api/messages `since` bound: a date is midnight in tz_name; ISO datetimes keep their offset."""
+    if not since:
+        return None
+    raw = since.strip()
+    try:
+        if len(raw) == 10:
+            try:
+                tz = ZoneInfo(tz_name)
+            except Exception:
+                tz = timezone.utc
+            return datetime.fromisoformat(raw).replace(tzinfo=tz).astimezone(timezone.utc)
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception:
+        return None
+
+
+def build_state(core: Core, started_at: str, tz_name: str = "UTC") -> dict:
+    """Dashboard snapshot: systems, the 50 newest messages (brief), 120 events and stats.
+
+    `timezone` is the configured display override (None = browser local); `stats` day/hour
+    buckets use tz_name (configured setting, ?tz= fallback, or UTC).
+    """
     systems = []
     for s in core.store.list_systems():
         systems.append({
@@ -176,8 +216,9 @@ def build_state(core: Core, started_at: str) -> dict:
     recent = [brief_message(m) for m in core.store.list_recent_messages(50)]
     return {
         "service": "mother-sphere", "version": VERSION, "now": utcnow(), "started_at": started_at,
+        "timezone": core.settings.timezone,
         "systems": systems, "recent": recent, "events": core.store.list_events(120),
-        "stats": core.store.stats(),
+        "stats": core.store.stats(tz_name),
     }
 
 
@@ -233,20 +274,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True, "service": "mother-sphere", "version": VERSION, "systems": store.count_systems()}
 
     @app.get("/api/state")
-    async def api_state():
-        """GET /api/state — the dashboard snapshot."""
-        return build_state(core, started_at)
+    async def api_state(tz: str | None = None):
+        """GET /api/state — the dashboard snapshot (?tz= browser timezone for day/hour stats)."""
+        return build_state(core, started_at, _resolve_timezone(settings, tz))
 
     @app.get("/api/stats")
-    async def api_stats():
-        """GET /api/stats — telemetry stats, plan meters and process uptime."""
+    async def api_stats(tz: str | None = None):
+        """GET /api/stats — telemetry stats, plan meters and process uptime (?tz= as on /api/state)."""
         try:
             uptime_s = int((datetime.now(timezone.utc) - datetime.fromisoformat(started_at)).total_seconds())
         except Exception:
             uptime_s = None
         return {
             "ok": True, "service": "mother-sphere", "generated_at": utcnow(),
-            "uptime_s": uptime_s, "stats": core.store.stats(),
+            "uptime_s": uptime_s, "stats": core.store.stats(_resolve_timezone(settings, tz)),
             "plans": {s["id"]: s.get("plan") for s in core.store.list_systems()},
         }
 
@@ -389,19 +430,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True, "system": sid, "message": "removed from the switchboard"}
 
     @app.get("/api/messages")
-    async def api_messages(state: str | None = None, since: str | None = None, limit: int = 100):
+    async def api_messages(state: str | None = None, since: str | None = None,
+                           tz: str | None = None, limit: int = 100):
         """Compact CDR list for the KPI modals.
 
         `state` = comma-separated states (e.g. 'failed' or 'created,delivered,awaiting');
-        `since` = ISO prefix lower bound on created_at (e.g. today's UTC date); newest first."""
+        `since` = date (midnight in the effective timezone) or ISO datetime lower bound on
+        created_at; `tz` = browser timezone when MOTHER_SPHERE_TIMEZONE is unset; newest first.
+        """
         lim = max(1, min(int(limit or 100), 500))
         states = [s.strip() for s in (state or "").split(",") if s.strip()]
+        since_dt = _parse_since(since, _resolve_timezone(settings, tz))
         out = []
         for m in store.list_recent_messages(5000):
             if states and m["state"] not in states:
                 continue
-            if since and str(m.get("created_at") or "") < since:
-                continue
+            if since:
+                if since_dt is not None:
+                    try:
+                        created = datetime.fromisoformat(str(m.get("created_at") or ""))
+                        if created.tzinfo is None:
+                            created = created.replace(tzinfo=timezone.utc)
+                        if created < since_dt:
+                            continue
+                    except Exception:
+                        if str(m.get("created_at") or "") < since:
+                            continue
+                elif str(m.get("created_at") or "") < since:
+                    continue
             out.append(brief_message(m))
             if len(out) >= lim:
                 break

@@ -11,9 +11,9 @@ from pathlib import Path
 class Settings:
     """Runtime configuration for the switchboard.
 
-    Only host, port, db_path, seed_path, presence_interval and skill_path are bound to
-    MOTHER_SPHERE_* environment variables (see load_settings); the remaining fields are
-    constructor defaults for the conversation engine and the peer HTTP client.
+    Only host, port, db_path, seed_path, presence_interval, skill_path and timezone are
+    bound to MOTHER_SPHERE_* environment variables (see load_settings); the remaining fields
+    are constructor defaults for the conversation engine and the peer HTTP client.
     """
     host: str = "0.0.0.0"
     port: int = 5090
@@ -24,6 +24,7 @@ class Settings:
     max_timeout_s: int = 3600
     http_timeout: float = 10.0
     skill_path: str = "skills/sphere/SKILL.md"
+    timezone: str | None = None
     max_depth: int = 3
     burst_window_s: float = 120.0
     burst_limit: int = 20
@@ -47,6 +48,8 @@ def load_settings() -> Settings:
         s.presence_interval = float(env["MOTHER_SPHERE_PRESENCE_INTERVAL"])
     if env.get("MOTHER_SPHERE_SKILL_PATH"):
         s.skill_path = env["MOTHER_SPHERE_SKILL_PATH"]
+    if env.get("MOTHER_SPHERE_TIMEZONE"):
+        s.timezone = env["MOTHER_SPHERE_TIMEZONE"].strip() or None
     return s
 
 

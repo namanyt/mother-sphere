@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS systems (
@@ -401,12 +402,20 @@ class Store:
         c = min(f + 1, len(sorted_vals) - 1)
         return int(round(sorted_vals[f] + (sorted_vals[c] - sorted_vals[f]) * (k - f)))
 
-    def stats(self) -> dict:
+    def stats(self, tz_name: str | None = None) -> dict:
         """Aggregate telecom statistics over the whole CDR table.
 
         Computes state counts, ASR, latency averages/percentiles, PDD, tokens/cost totals, hourly
         buckets and per-system / per-route / per-model breakdowns (schema: docs/protocol.md §5).
+        `messages_today` and the 24 `hourly` buckets use `tz_name` (IANA name) when given,
+        otherwise UTC; invalid names fall back to UTC.
         """
+        tz = timezone.utc
+        if tz_name:
+            try:
+                tz = ZoneInfo(tz_name)
+            except Exception:
+                tz = timezone.utc
         with self._lock:
             conn = self._conn
             systems = [r["id"] for r in conn.execute("SELECT id FROM systems ORDER BY id").fetchall()]
@@ -433,7 +442,8 @@ class Store:
         by_model: dict[str, dict] = {}
         total_ti = total_to = total_reason = total_cr = total_cw = 0
         total_cost = 0.0
-        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        today_count = 0
+        now = datetime.now(tz).replace(minute=0, second=0, microsecond=0)
         buckets = {(now - timedelta(hours=i)).strftime("%Y-%m-%dT%H"): 0 for i in range(23, -1, -1)}
         today_prefix = now.strftime("%Y-%m-%d")
 
@@ -495,10 +505,12 @@ class Store:
                 rt["_lat_n"] += 1
             if r["created_at"]:
                 try:
-                    dt = datetime.fromisoformat(r["created_at"]).astimezone(timezone.utc)
+                    dt = datetime.fromisoformat(r["created_at"]).astimezone(tz)
                     hk = dt.strftime("%Y-%m-%dT%H")
                     if hk in buckets:
                         buckets[hk] += 1
+                    if dt.strftime("%Y-%m-%d") == today_prefix:
+                        today_count += 1
                 except Exception:
                     pass
 
@@ -520,7 +532,7 @@ class Store:
 
         return {
             "messages_total": total,
-            "messages_today": sum(1 for r in rows if str(r["created_at"] or "")[:10] == today_prefix),
+            "messages_today": today_count,
             "threads": threads,
             "answered": answered,
             "failed": failed,

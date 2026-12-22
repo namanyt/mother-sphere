@@ -2,7 +2,97 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
 
-  const state = { systems: [], stats: {}, recent: [], started_at: null, lastTs: null };
+  const state = { systems: [], stats: {}, recent: [], started_at: null, lastTs: null, timezone: "" };
+
+  // ---------------- display timezone / timestamp formatting ----------------
+  // Stored timestamps are UTC ISO strings. Display uses MOTHER_SPHERE_TIMEZONE when set
+  // (state.timezone) and otherwise the browser's local timezone.
+  const BROWSER_TZ = (() => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
+  })();
+  const timeFmt = { key: null, clock: null, full: null, date: null, reset: null, zone: null };
+
+  /** Effective display timezone: configured override or browser local. */
+  function effectiveTz() { return state.timezone || BROWSER_TZ || undefined; }
+
+  /** Rebuild Intl formatters when the effective timezone changes (invalid names fall back to local). */
+  function syncTimeFmt() {
+    const tz = effectiveTz();
+    const key = tz || "";
+    if (timeFmt.key === key) return;
+    timeFmt.key = key;
+    const zoneOpt = tz ? { timeZone: tz } : {};
+    const mk = (locale, opts) => {
+      try { return new Intl.DateTimeFormat(locale, { ...opts, ...zoneOpt }); }
+      catch (e) { return new Intl.DateTimeFormat(locale, opts); }
+    };
+    timeFmt.clock = mk("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    timeFmt.full = mk("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    timeFmt.date = mk("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
+    timeFmt.reset = mk("en-CA", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    timeFmt.zone = mk(undefined, { timeZoneName: "short" });
+  }
+
+  /** Parse an ISO timestamp (or Date) into a valid Date, or null. */
+  function toDate(v) {
+    if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+    if (!v) return null;
+    const d = new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  /** Map Intl.DateTimeFormat parts by type. */
+  function dateParts(d, fmt) {
+    const out = {};
+    for (const p of fmt.formatToParts(d)) if (p.type !== "literal") out[p.type] = p.value;
+    return out;
+  }
+
+  /** Short timezone label for the effective zone (e.g. IST or GMT+5:30). */
+  function tzLabel(d) {
+    const date = toDate(d) || new Date();
+    syncTimeFmt();
+    try {
+      const p = timeFmt.zone.formatToParts(date).find((x) => x.type === "timeZoneName");
+      return p ? p.value : "";
+    } catch (e) { return ""; }
+  }
+
+  /** HH:MM:SS in the effective display timezone (empty fallback for missing timestamps). */
+  function fmtClock(v, fallback = "") {
+    const d = toDate(v);
+    if (!d) return fallback;
+    syncTimeFmt();
+    const p = dateParts(d, timeFmt.clock);
+    return `${p.hour}:${p.minute}:${p.second}`;
+  }
+
+  /** YYYY-MM-DD in the effective display timezone. */
+  function fmtDate(v) {
+    const d = toDate(v);
+    if (!d) return "";
+    syncTimeFmt();
+    const p = dateParts(d, timeFmt.date);
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+
+  /** YYYY-MM-DD HH:MM:SS + zone label in the effective display timezone ("—" when missing). */
+  function fmtDateTime(v) {
+    const d = toDate(v);
+    if (!d) return "—";
+    syncTimeFmt();
+    const p = dateParts(d, timeFmt.full);
+    const label = tzLabel(d);
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}${label ? " " + label : ""}`;
+  }
+
+  /** "Weekday HH:MM" reset time in the effective display timezone ("—" when missing). */
+  function fmtReset(v) {
+    const d = toDate(v);
+    if (!d) return "—";
+    syncTimeFmt();
+    return timeFmt.reset.format(d);
+  }
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -102,7 +192,7 @@
   // ---------------- clock / uptime ----------------
   /** Tick the header clock and uptime display (called every second). */
   function tickClock() {
-    $("clock").textContent = new Date().toTimeString().slice(0, 8);
+    $("clock").textContent = fmtClock(new Date());
     if (state.started_at) {
       const s = Math.max(0, Math.floor((Date.now() - Date.parse(state.started_at)) / 1000));
       const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
@@ -120,7 +210,7 @@
    * (null for events that are not shown as system rows).
    */
   function sysRow(ev) {
-    const t = String(ev.ts || "").slice(11, 19);
+    const t = fmtClock(ev.ts);
     let html = null;
     switch (ev.type) {
       case "registry.registered": html = `<span class="dot ok"></span><b>${esc(ev.system)}</b> joined the switchboard`; break;
@@ -143,7 +233,7 @@
    * timeout update it; other events become system rows.
    */
   function feedEvent(ev) {
-    const t = String(ev.ts || "").slice(11, 19);
+    const t = fmtClock(ev.ts);
     if (ev.type === "message.sent") {
       const key = "m:" + ev.message_id;
       if (feed.byKey.has(key)) return;
@@ -228,6 +318,11 @@
   function renderKpis() {
     const st = state.stats || {};
     $("k-today").textContent = st.messages_today ?? 0;
+    const kpiToday = $("k-today") && $("k-today").closest(".kpi");
+    if (kpiToday) {
+      const zone = tzLabel();
+      kpiToday.setAttribute("data-tip", `Messages created today${zone ? ` (${zone})` : ""} — click to list them`);
+    }
     $("k-asr").textContent = st.asr != null ? Math.round(st.asr * 100) + "%" : "—";
     $("k-avg").textContent = st.avg_latency_ms != null ? fmtLat(st.avg_latency_ms) : "—";
     $("k-p95").textContent = st.p95_latency_ms != null ? fmtLat(st.p95_latency_ms) : "—";
@@ -249,11 +344,13 @@
     const peak = Math.max(1, ...counts);
     const total = counts.reduce((a, b) => a + b, 0);
     $("traffic-peak").textContent = hourly.length ? `${total} in 24 h · peak ${peak}/h` : "";
+    const zone = tzLabel();
     $("traffic-bars").innerHTML = hourly.map((h) => {
       const c = h.count || 0;
       const pct = Math.round((c / peak) * 100);
+      // Buckets arrive as wall-clock hours in the effective display timezone.
       const when = esc(String(h.hour || "").replace("T", " ")) + ":00";
-      return `<div class="bar${c ? "" : " zero"}" style="height:${Math.max(2, pct)}%" data-tip="${when} — ${c} message${c === 1 ? "" : "s"}"></div>`;
+      return `<div class="bar${c ? "" : " zero"}" style="height:${Math.max(2, pct)}%" data-tip="${when}${zone ? " " + esc(zone) : ""} — ${c} message${c === 1 ? "" : "s"}"></div>`;
     }).join("");
   }
 
@@ -271,7 +368,7 @@
     $("reply-bars").innerHTML = vals.length
       ? msgs.map((m) => {
           const pct = Math.round((m.latency_ms / max) * 100);
-          const tip = `${(m.created_at || "").slice(11, 19)} · ${m.from} → ${m.to} · ${fmtLat(m.latency_ms)}`;
+          const tip = `${fmtClock(m.created_at)} · ${m.from} → ${m.to} · ${fmtLat(m.latency_ms)}`;
           return `<div class="bar" style="height:${Math.max(3, pct)}%" data-tip="${esc(tip)}"></div>`;
         }).join("")
       : `<div class="chart-empty">No answered messages yet</div>`;
@@ -325,7 +422,7 @@
     const parts = [];
     if (sys.length) parts.push(`${sys.length} line${sys.length === 1 ? "" : "s"}`);
     if (routes) parts.push(`${routes} route${routes === 1 ? "" : "s"}`);
-    parts.push(state.lastTs ? `last activity ${String(state.lastTs).slice(11, 19)}` : "no activity yet");
+    parts.push(state.lastTs ? `last activity ${fmtClock(state.lastTs, "—")}` : "no activity yet");
     $("board-meta").textContent = parts.join(" · ");
   }
 
@@ -570,14 +667,13 @@
   }
 
   const dmKv = (label, value, mono) => `<div><dt>${esc(label)}</dt><dd${mono ? ' class="mono"' : ""}>${value}</dd></div>`;
-  const fmtTs = (t) => (t ? String(t).replace("T", " ").slice(0, 19) + " UTC" : "—");
   const dmChip = (st) => {
     const cls = st === "answered" ? "ok" : st === "failed" ? "bad" : (st === "awaiting" || st === "delivered" || st === "created") ? "warn" : "";
     const label = st === "awaiting" ? "awaiting reply" : st === "delivered" ? "delivered" : st === "created" ? "pending" : st;
     return `<span class="dm-chip ${cls}">${esc(label || "?")}</span>`;
   };
   const dmMsgRow = (m) => `<div class="dm-row" data-mid="${esc(m.id)}">
-      <span class="dm-t">${esc((m.created_at || "").slice(11, 19))}</span>
+      <span class="dm-t">${esc(fmtClock(m.created_at))}</span>
       <span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span>
       <span class="dm-x">${esc((m.state || "").replace("delivered", "sent"))}${m.error ? " · " + esc(m.error) : ""} · ${esc(cut(m.reply || m.text || "", 80))}</span>
     </div>`;
@@ -591,9 +687,9 @@
       ${dmKv("Thread", esc(m.thread_id), true)}
       ${dmKv("From", esc(m.from))}
       ${dmKv("To", esc(m.to))}
-      ${dmKv("Created", fmtTs(m.created_at))}
-      ${dmKv("Delivered", fmtTs(m.delivered_at))}
-      ${dmKv("Answered", fmtTs(m.answered_at))}
+      ${dmKv("Created", fmtDateTime(m.created_at))}
+      ${dmKv("Delivered", fmtDateTime(m.delivered_at))}
+      ${dmKv("Answered", fmtDateTime(m.answered_at))}
       ${dmKv("Reply latency", m.latency_ms != null ? fmtLat(m.latency_ms) : "—")}
       ${dmKv("Delivery time (PDD)", m.delivery_ms != null ? fmtLat(m.delivery_ms) : "—")}
       ${dmKv("Tokens in / out", `${tok(m.tokens_in)} / ${tok(m.tokens_out)}`)}
@@ -664,14 +760,14 @@
         if (!mm) return "";
         const pctVal = mm.percent != null ? Math.round(Number(mm.percent)) + "%" : "—";
         let reset = "—";
-        if (mm.resetsAt) { try { reset = new Date(mm.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) {} }
+        if (mm.resetsAt) reset = fmtReset(mm.resetsAt);
         return `<tr><td>${tag} · ${label}</td><td>${pctVal}${mm.limited ? " (limited)" : ""}</td><td>resets ${esc(reset)}</td></tr>`;
       };
       html += `<div class="dm-sec">OpenCode Go plan</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Window</th><th>Used</th><th>Reset</th></tr></thead><tbody>${row("R", "rolling", g.rolling)}${row("W", "weekly", g.weekly)}${row("M", "monthly", g.monthly)}</tbody></table></div>`;
     }
     html += `<div class="dm-sec">Registry</div><dl class="dm-grid">
-      ${dmKv("Registered", fmtTs(s.registered_at))}
-      ${dmKv("Last seen", fmtTs(s.last_seen_at))}
+      ${dmKv("Registered", fmtDateTime(s.registered_at))}
+      ${dmKv("Last seen", fmtDateTime(s.last_seen_at))}
       ${dmKv("Version", esc(s.oc_version || "—"))}
       ${dmKv("Label", esc(s.label || s.id))}
     </dl>`;
@@ -717,9 +813,10 @@
   function openStatsModal() {
     const st = state.stats || {};
     const pct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "—");
+    const zone = tzLabel();
     let html = `<div class="dm-sec">Calls</div><dl class="dm-grid">
       ${dmKv("Messages total", st.messages_total ?? "—")}
-      ${dmKv("Today (UTC)", st.messages_today ?? "—")}
+      ${dmKv(`Today${zone ? ` (${zone})` : ""}`, st.messages_today ?? "—")}
       ${dmKv("Threads", st.threads ?? "—")}
       ${dmKv("Answered", st.answered ?? "—")}
       ${dmKv("Failed", st.failed ?? "—")}
@@ -823,7 +920,7 @@
     .slice(0, limit || 8);
 
   const dmSlowHtml = (rows, field, preview) => rows.length
-    ? `<div class="dm-rows">${rows.map((m) => `<div class="dm-row" data-mid="${esc(m.id)}"><span class="dm-t">${esc((m.created_at || "").slice(11, 19))}</span><span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span><span class="dm-x">${esc(fmtLat(m[field]))} · ${esc(cut(m[preview] || "", 70))}</span></div>`).join("")}</div>`
+    ? `<div class="dm-rows">${rows.map((m) => `<div class="dm-row" data-mid="${esc(m.id)}"><span class="dm-t">${esc(fmtClock(m.created_at))}</span><span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span><span class="dm-x">${esc(fmtLat(m[field]))} · ${esc(cut(m[preview] || "", 70))}</span></div>`).join("")}</div>`
     : `<div class="dm-note">No samples yet.</div>`;
 
   const dmCodeTable = (byCode) => {
@@ -851,11 +948,13 @@
   async function openTodayModal() {
     const st = state.stats || {};
     openDetail("Messages today", `<div class="dm-note">Loading…</div>`);
-    const today = new Date().toISOString().slice(0, 10);
-    const msgs = await fetchMessages(`since=${encodeURIComponent(today)}&limit=200`);
+    const today = fmtDate(new Date());
+    const tzq = effectiveTz() ? `&tz=${encodeURIComponent(effectiveTz())}` : "";
+    const msgs = await fetchMessages(`since=${encodeURIComponent(today)}${tzq}&limit=200`);
     const byState = {};
     msgs.forEach((m) => { byState[m.state] = (byState[m.state] || 0) + 1; });
-    let html = `<div class="dm-top"><span class="dm-chip info">${st.messages_today ?? msgs.length} today (UTC)</span>${Object.entries(byState).map(([k, n]) => `<span class="dm-chip${k === "failed" ? " bad" : k === "answered" ? " ok" : ""}">${esc(k)} ${n}</span>`).join("")}</div>`;
+    const zone = tzLabel();
+    let html = `<div class="dm-top"><span class="dm-chip info">${st.messages_today ?? msgs.length} today${zone ? ` (${esc(zone)})` : ""}</span>${Object.entries(byState).map(([k, n]) => `<span class="dm-chip${k === "failed" ? " bad" : k === "answered" ? " ok" : ""}">${esc(k)} ${n}</span>`).join("")}</div>`;
     html += `<div class="dm-sec">Today's messages (newest first)</div>` + dmRowsHtml(msgs, 200, "No messages today yet.");
     openDetail("Messages today", html);
   }
@@ -1100,6 +1199,7 @@
     state.stats = d.stats || {};
     state.recent = d.recent || [];
     state.started_at = d.started_at || state.started_at;
+    state.timezone = d.timezone || "";
     const evs = d.events || [];
     evs.forEach(feedEvent);
     if (evs.length && evs[evs.length - 1].ts) state.lastTs = evs[evs.length - 1].ts;
@@ -1126,7 +1226,8 @@
   /** Fetch /api/state and apply it (keeps the last known state on error). */
   async function refresh() {
     try {
-      const r = await fetch("/api/state", { cache: "no-store" });
+      const url = BROWSER_TZ ? `/api/state?tz=${encodeURIComponent(BROWSER_TZ)}` : "/api/state";
+      const r = await fetch(url, { cache: "no-store" });
       if (r.ok) applyState(await r.json());
     } catch (e) { /* keep last known state */ }
   }
