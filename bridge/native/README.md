@@ -62,9 +62,16 @@ eve-bridge --uninstall --system myline-agy [--config FILE]             # stop + 
   HKCU `Run` entry on Windows — through a hidden WScript launcher so no console window appears, and
   the bridge is started immediately as well (the Run key only fires at next logon). No service
   manager → detached background process + log file. `--install` verifies the line shows online.
-- **Swapping an existing Python line to native**: `python eve_bridge.py --uninstall --system <id>`
-  (stops the service; keeps the state file), then `eve-bridge --install --system <id> …` with the
-  same flags, or simply run `eve-bridge --config <existing cfg>`.
+- **Migrating a running Python line to native (no flags re-typed)** — stop the old service, then
+  install the native binary reusing the same config file:
+  ```bash
+  systemctl --user disable --now eve-bridge-<id>.service      # Linux (or kill the PID from <id>.pid; Windows: --install overwrites the Run entry)
+  eve-bridge --install --config ~/.config/eve-bridge/<id>.config.json
+  ```
+  `--install --config` reads every setting from the existing config (same schema), rewrites it,
+  swaps the unit / Run entry to the native binary, starts it and waits until the line is online.
+  Same system id, same model catalog, transcript state in `<id>.json` carries over. (Don't run
+  `eve_bridge.py --uninstall` for this — it would unregister the line and delete the config.)
 
 ## Not supported
 

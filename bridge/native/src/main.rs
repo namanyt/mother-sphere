@@ -1639,6 +1639,7 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+#[cfg(windows)]
 fn win_quote(arg: &str) -> String {
     if !arg.is_empty() && !arg.contains(' ') && !arg.contains('\t') && !arg.contains('"') {
         arg.to_string()
@@ -1664,6 +1665,7 @@ fn win_quote(arg: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 fn cmdline_join(argv: &[String]) -> String {
     argv.iter().map(|a| win_quote(a)).collect::<Vec<_>>().join(" ")
 }

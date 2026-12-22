@@ -423,6 +423,17 @@ Dockerfile  docker-compose.yml
   `build-std` + `panic_immediate_abort` slim build **430.5 → 238 KB**. Idle after:
   **4.65 MB WS / 0.93 MB private, 0 ms CPU / 15 s**. Same adaptive heartbeat ported to
   `eve_bridge.py` for parity.
+- **M5.8 — migrate the live agy lines to native + ghost-poll fix** ✅ — migrating `mainframe-agy`
+  (Windows) and `omnibook-agy` (OmniBook, done by Eve@omnibook over the sphere: cargo 6 s, systemd
+  unit swapped, RSS 16.6 → 3.4 MB) exposed a server bug: a bridge killed mid-long-poll left a
+  "ghost" inbox waiter that swallowed the next message (response write to dead socket → item lost
+  → `awaiting` forever). Fix: disconnect-aware `BridgeLine.poll` (≤0.4 s slices + `request.is_disconnected()`
+  check; items fetched in the same instant are requeued) + regression test (fake dead poll then a
+  real one; 33 tests). Native spawn fallback now keeps log handles on `.cmd`-job fallback.
+  Migration recipe = stop old service → `eve-bridge --install --config <old cfg>` (no flags
+  re-typed, transcripts kept). The two lost test messages were marked failed (`inbox_lost`) in the
+  CDR; In flight back to 0. Both agy lines answer through native bridges (mainframe-agy 11 s,
+  omnibook-agy 10.7 s).
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
