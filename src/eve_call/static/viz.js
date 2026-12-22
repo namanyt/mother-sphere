@@ -110,7 +110,7 @@
       const s = clamp(Math.min(W / 560, H / 350), 0.78, 2.1);
       const R = 24 * s;
       const cx = W / 2;
-      const sidePad = Math.max(R + 24 * s, 84 * s);
+      const sidePad = Math.max(R + 24 * s, 90 * s);
       let rx = 0, ey = 0, cy = H / 2;
       if (n >= 3) {
         const topPad = R + 10 * s;
@@ -405,8 +405,16 @@
       ctx.textBaseline = "alphabetic";
       ctx.lineJoin = "round";
       const ly = y + r + 21 * s;
-      ctx.font = `600 ${13.5 * s}px ` + FONT;
-      const name = this._fit(ctx, node.label, maxW);
+      let fsize = 13.5 * s;
+      ctx.font = `600 ${fsize}px ` + FONT;
+      let name = node.label;
+      const fullW = ctx.measureText(name).width;
+      if (fullW > maxW) {
+        // step the font down a touch for long labels before resorting to an ellipsis
+        const shrunk = Math.max(10.5 * s, fsize * (maxW / fullW));
+        if (shrunk >= 11.5 * s) { fsize = shrunk; ctx.font = `600 ${fsize}px ` + FONT; }
+        name = this._fit(ctx, name, maxW);
+      }
       ctx.lineWidth = 4 * s; ctx.strokeStyle = "rgba(8,13,21,0.92)";
       ctx.strokeText(name, x, ly);
       ctx.fillStyle = on ? "#eef6fc" : "#9fb2c4";
