@@ -322,7 +322,7 @@
     const avgTxt = u && u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—";
     const head = `<div class="line-head line-toggle" role="button" tabindex="0" aria-expanded="${open}" data-toggle="${esc(s.id)}" title="${open ? "Collapse" : "Expand"} ${esc(s.label || s.id)}">
         <span class="led ${s.online ? "on" : "off"}" title="${s.online ? "Online" : "Offline"}"></span>
-        <h3 class="line-name">${esc(s.label || s.id)}<span class="line-id">${esc(s.id)}</span></h3>
+        <h3 class="line-name"><span class="line-label">${esc(s.label || s.id)}</span>${open ? `<span class="line-id">${esc(s.id)}</span>` : ""}</h3>
         <span class="line-harness${h.bridge ? " bridge" : ""}" title="${esc(h.title)}">${esc(h.label)}</span>
         <span class="line-lat">${s.online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</span>
         <span class="line-chev" aria-hidden="true">▾</span>
