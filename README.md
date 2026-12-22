@@ -164,6 +164,10 @@ Things it actually does in day-to-day use:
   `/hello/<id>?harness=antigravity` page; each installed itself as a service and came online.
 - **Ops by asking.** "Add Mother Sphere to Heimdall" → `ask_agent(powerbox-agy)` → she added the
   tile (using the dashboard's own favicon as the icon), verified it live and reported back.
+- **Coordinated fleet updates.** When the project changes — the rename, the native bridge — the
+  mainframe line sends each peer agent its own migration steps over `ask_agent`; every agent
+  updates itself, reports back (install output, unit status, RSS) and the operator verifies
+  centrally. No SSH fan-out. Playbook: [`docs/fleet-ops.md`](docs/fleet-ops.md).
 - **The dashboard as the control room.** Six lines on one canvas led by traffic thickness, an
   activity feed where every row opens the full CDR record, per-line model pickers (OpenCode's live
   catalog vs bridge-declared models), Go plan meters for OpenCode lines, and a statistics modal
