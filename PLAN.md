@@ -317,6 +317,13 @@ Dockerfile  docker-compose.yml
   with axis labels, activity feed merges sent+reply into one row per message with status glyph + text + colour
   (never colour-only), restrained palette + focus states + prefers-reduced-motion. Theme kept: single-view
   Jarvis "link control".
+- **M3.9 — fill the space + responsive** ✅ — every region carries live data: board meta (`N lines · N routes ·
+  last activity`), routes strip (`by_route`: calls/answered/failed/avg reply), two charts (Traffic 24 h bars,
+  Replies last 14 with max/median), `Model usage` footer under Lines (`by_model`), `Lifetime` ledger under
+  Activity (messages, answered, faults, threads, tokens, cache read, waiting minutes, spend). Responsive
+  breakpoints: ≤1280 tightens columns, ≤1080 → 2 cols + activity full-width below (fixed panel heights),
+  ≤760 → single column stack with wrapped KPIs, hidden brand-sub/uptime, 2-col facts, graph 280 px. Verified
+  with Playwright at 1440 / 1000 / 700 px: no horizontal overflow.
 - **M4 — deploy** ✅ — Dockerfile/compose (+ static in wheel) → powerbox `~/mother-sphere`, container
   `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME + OmniBook both onboarded via `sphere` MCP
   (`mcp.servers.sphere` + skill; real GO plan meters: workspace Personal, roll 5% / wk 11% / mo 41%).
