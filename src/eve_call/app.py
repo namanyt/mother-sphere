@@ -401,7 +401,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/hello/{system_id}")
-    async def hello_for(system_id: str, request: Request):
+    async def hello_for(system_id: str, request: Request, harness: str | None = None):
         sid = system_id.strip().lower()
         if not SYSTEM_ID_RE.match(sid):
             return JSONResponse(
@@ -411,7 +411,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         base = str(request.base_url)
         return Response(
-            render_hello(base, sid, core.registry.list()),
+            render_hello(base, sid, core.registry.list(), harness=harness),
             media_type="text/markdown; charset=utf-8",
         )
 

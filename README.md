@@ -30,7 +30,9 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
       --harness codex --cwd ~/work --intro "who you are" --models gpt-5.4-codex,gpt-5.4 --auto-approve
   ```
 
-  …or use `bridge/launchers/start-codex-eve.sh <system-id> …` / `start-antigravity-eve.sh`. See [`bridge/README.md`](bridge/README.md) for flags, service units and the protocol.
+  …or use `bridge/launchers/start-codex-eve.sh <system-id> …` / `start-antigravity-eve.sh`. Add `--install` to install it as a per-user service (systemd/LaunchAgent/Run-key) and verify online. See [`bridge/README.md`](bridge/README.md) for flags, service units and the protocol.
+
+- **Let a CLI agent onboard itself**: hand it its tailored page — `http://100.125.64.7:5090/hello/<system-id>?harness=antigravity` (or `?harness=codex` / `?harness=custom`) — and say "fetch this URL and onboard yourself". The page has it run `eve_bridge.py --install …`, which installs the background service, registers the line and waits until it's online; the human only needs to give it the URL.
 
 ## Deploy (powerbox)
 

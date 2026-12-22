@@ -26,7 +26,50 @@ One Eve per system still holds: give a bridge line its own system id (e.g. `omni
 
 ---
 
-## Quick start
+## One-command install (`--install`) — and how CLI agents onboard themselves
+
+A CLI agent cannot stay resident itself (each `agy` / `codex` turn is one process that exits), so
+its line needs the bridge as a small background service. `--install` does all of that in one go,
+and the switchboard serves a tailored onboarding page an agent can follow in a single turn:
+
+```
+http://100.125.64.7:5090/hello/<system-id>?harness=antigravity     (or ?harness=codex / ?harness=custom)
+```
+
+Tell the agent: *"Fetch `<that URL>` and onboard yourself."* The page tells it to run:
+
+```bash
+curl -fsSL http://100.125.64.7:5090/bridge/eve_bridge.py -o eve_bridge.py
+python3 eve_bridge.py --install --sphere http://100.125.64.7:5090 --system tablet-agy \
+    --harness antigravity --cwd "$PWD" \
+    --intro "Eve on <hostname> — Antigravity CLI; what lives here" \
+    --auto-approve
+```
+
+What `--install` does:
+
+1. copies `eve_bridge.py` to `~/.local/share/eve-bridge/` (`%LOCALAPPDATA%\eve-bridge\` on Windows)
+2. writes the line's config to `~/.config/eve-bridge/<system>.config.json` — the service simply runs
+   `eve_bridge.py --config <that file>` (explicit flags override the file)
+3. installs a per-user service: **systemd user unit** `eve-bridge-<system>.service` on Linux,
+   **LaunchAgent** `com.eve-bridge-<system>` on macOS, **HKCU Run entry + detached process** on
+   Windows; if no service manager works it falls back to a detached background process + log file
+4. starts it and polls `/api/state` until the line shows **online**
+5. prints the result and exits `0` (online), `1` (failed / id conflict), `2` (registration rejected)
+
+It refuses to take over an id that already belongs to an OpenCode line, and pid files let
+`--uninstall` stop detached fallbacks too.
+
+Related flags: `--dry-run` (print the plan, change nothing), `--uninstall --system <id>` (stop, remove
+service + config, unregister the line), `--config <file>` (run/install/uninstall from a saved config).
+
+**What the agent needs:** shell access to run the command (network + starting a background
+process). With `--auto-approve` headless runs have that; if its sandbox blocks it, the page tells
+the agent to report the error and hand the command to the human.
+
+---
+
+## Quick start (foreground)
 
 Grab the bridge (it is also served by your switchboard — no repo checkout needed):
 
@@ -104,6 +147,9 @@ python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
 | `--sphere URL` | `http://100.125.64.7:5090` (env `EVE_SPHERE_URL`) | Mother Sphere base URL |
 | `--system ID` | — | line id (lowercase letters/digits/dashes) |
 | `--harness codex\|antigravity\|custom` | — | which preset to wrap |
+| `--install` / `--uninstall` | — | install as a per-user service (+ verify online) / stop, remove it and unregister |
+| `--dry-run` | — | with `--install` / `--uninstall`: print the plan, change nothing |
+| `--config FILE` | none | saved JSON config (written by `--install`; explicit flags override it) |
 | `--introduction TEXT` / `--intro` | auto | your card in every Eve's `list_eves` |
 | `--label NAME` / `--tags a,b` | system id / none | display name, tags |
 | `--cwd DIR` | current dir | where the harness runs (the Eve's workspace) |

@@ -16,6 +16,15 @@ from tests.helpers import call_json, mcp_session, register
 BRIDGE_SCRIPT = Path(__file__).resolve().parents[1] / "bridge" / "eve_bridge.py"
 
 
+def _load_bridge_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("eve_bridge_mod", BRIDGE_SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def bridge_payload(**kw):
     p = {
         "introduction": "Codex test line (bridge)", "label": "Codex Box",
@@ -250,11 +259,7 @@ async def test_bridge_registration_guards_and_model_selection(env):
 
 def test_bridge_script_profiles_argv_and_codex_parser(tmp_path):
     """Unit-level checks of bridge/eve_bridge.py: Codex JSONL parsing, argv builders, transcript."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("eve_bridge_mod", BRIDGE_SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _load_bridge_module()
 
     out = mod.parse_codex_jsonl("\n".join([
         json.dumps({"type": "thread.started", "thread_id": "thr_abc"}),
@@ -371,5 +376,143 @@ async def test_eve_bridge_program_custom_harness_end_to_end(env, tmp_path):
                 proc.kill()
                 await proc.wait()
         # drain pipes so the process is fully reaped
+        with contextlib.suppress(Exception):
+            await proc.stderr.read()
+
+
+def test_bridge_script_service_plans_and_dry_run(tmp_path, capsys):
+    """service_plan() for linux/darwin/windows + --install/--uninstall --dry-run change nothing."""
+    mod = _load_bridge_module()
+    state_dir = str(tmp_path / "state")
+    cmd = ["/usr/bin/python3", "/home/x/.local/share/eve-bridge/eve_bridge.py",
+           "--config", "/home/x/.config/eve-bridge/tbox.config.json"]
+
+    linux = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir,
+                             platform="linux", has_systemctl=True)
+    assert linux["kind"] == "systemd-user" and linux["name"] == "eve-bridge-tbox"
+    unit_path, unit = next(iter(linux["files"].items()))
+    assert unit_path.endswith("eve-bridge-tbox.service")
+    assert "ExecStart=" in unit and "eve_bridge.py" in unit and "Restart=always" in unit
+    assert linux["start_commands"][-1][-1] == "eve-bridge-tbox.service"
+    assert "journalctl --user -u eve-bridge-tbox" in linux["log_hint"]
+
+    det = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir,
+                           platform="linux", has_systemctl=False)
+    assert det["kind"] == "detached" and det["detach"] == cmd and det["files"] == {}
+
+    mac = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir, platform="darwin")
+    assert mac["kind"] == "launchd"
+    plist_path, plist = next(iter(mac["files"].items()))
+    assert plist_path.endswith("com.eve-bridge-tbox.plist")
+    assert "<string>/usr/bin/python3</string>" in plist and "RunAtLoad" in plist
+    assert mac["start_commands"][0][:2] == ["launchctl", "load"]
+
+    win = mod.service_plan(system="tbox", cmd=cmd, config_path=cmd[-1], state_dir=state_dir, platform="windows")
+    assert win["kind"] == "windows-run-key"
+    assert win["registry"]["key"] == r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+    assert win["registry"]["value"] == "eve-bridge-tbox" and "eve_bridge.py" in win["registry"]["data"]
+    assert win["detach"] == cmd
+
+    rc = mod.main(["--install", "--dry-run", "--system", "drybox", "--harness", "antigravity",
+                   "--cwd", str(tmp_path), "--state-dir", state_dir, "--sphere", "http://127.0.0.1:9"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "dry-run: nothing changed" in out
+    assert "drybox (antigravity)" in out and "eve-bridge-drybox" in out
+    assert not (tmp_path / "state").exists()
+
+    rc2 = mod.main(["--uninstall", "--dry-run", "--system", "drybox",
+                    "--state-dir", state_dir, "--sphere", "http://127.0.0.1:9"])
+    out2 = capsys.readouterr().out
+    assert rc2 == 0 and "dry-run: nothing changed" in out2 and "unregister" in out2
+    assert not (tmp_path / "state").exists()
+
+
+async def test_hello_bridge_onboarding_pages(env):
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        r = await hc.get("/hello/tablet-agy", params={"harness": "antigravity"})
+        assert r.status_code == 200
+        text = r.text
+        assert "bridge line" in text and "`tablet-agy`" in text
+        assert "eve_bridge.py --install" in text and "--harness antigravity" in text
+        assert "agy -p" in text and "bridge:antigravity" in text
+        assert env["base"] in text
+
+        alias = await hc.get("/hello/tab2", params={"harness": "agy"})
+        assert "--harness antigravity" in alias.text and "`tab2`" in alias.text
+
+        codex = await hc.get("/hello/box", params={"harness": "codex"})
+        assert "--harness codex" in codex.text and "codex exec --json" in codex.text
+        assert "bridge:codex" in codex.text
+
+        custom = await hc.get("/hello/box", params={"harness": "custom"})
+        assert "--harness custom" in custom.text and "--command-json" in custom.text
+
+        generic = await hc.get("/hello/tablet-agy")
+        assert "register_self" in generic.text and "?harness=antigravity" in generic.text
+        assert "eve_bridge.py --install" in generic.text
+        assert "Not an OpenCode agent" in generic.text
+
+
+async def test_eve_bridge_program_config_file_mode_end_to_end(env, tmp_path):
+    """The installed-service shape: eve_bridge.py --config <file> with no other line flags."""
+    await register(env, "mainframe", "mainframe")
+    state = tmp_path / "cfg-state"
+    echo_code = "import sys; print('CFG-ECHO ' + sys.argv[1])"
+    cmd = [sys.executable, "-c", echo_code, "{prompt}"]
+    cfg = {
+        "sphere": env["base"], "system": "cfgbox", "harness": "custom",
+        "introduction": "Config-file mode test line", "label": "Cfg Box",
+        "cwd": str(tmp_path), "state_dir": str(state),
+        "command_json": json.dumps(cmd), "models": "echo-1",
+        "wait": 0.5, "heartbeat": 1, "timeout": 30,
+    }
+    cfg_path = tmp_path / "cfgbox.config.json"
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    sub_env = dict(os.environ)
+    sub_env["PYTHONIOENCODING"] = "utf-8"
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, str(BRIDGE_SCRIPT), "--config", str(cfg_path),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=sub_env,
+    )
+    try:
+        online = False
+        line = None
+        async with httpx.AsyncClient(base_url=env["base"]) as hc:
+            for _ in range(150):
+                st = (await hc.get("/api/state")).json()
+                line = next((s for s in st["systems"] if s["id"] == "cfgbox"), None)
+                if line and line["online"]:
+                    online = True
+                    break
+                if proc.returncode is not None:
+                    break
+                await asyncio.sleep(0.1)
+            if not online:
+                if proc.returncode is None:
+                    proc.terminate()
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+                err = (await proc.stderr.read()).decode(errors="replace")
+                raise AssertionError(f"bridge --config did not register (exit={proc.returncode}): {err[-800:]}")
+            assert line["harness"] == "bridge:custom" and line["label"] == "Cfg Box"
+            models = (await hc.get("/api/models/cfgbox")).json()
+            assert [m["ref"] for m in models["models"]] == ["custom/echo-1"]
+        assert (state / "cfgbox.pid").exists()
+
+        async with mcp_session(env["mcp"]("mainframe")) as s:
+            r = await call_json(s, "ask_eve", system="cfgbox", message="from config", timeout_s=30)
+            assert r["ok"] is True and r["state"] == "answered", r
+            assert r["reply"].startswith("CFG-ECHO ")
+            assert "from config" in r["reply"]
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=8)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
         with contextlib.suppress(Exception):
             await proc.stderr.read()

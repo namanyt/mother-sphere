@@ -354,6 +354,17 @@ Dockerfile  docker-compose.yml
   & docs served at `/bridge/…`; `/hello` and `SKILL.md` describe the bridge path. Tests: 27 — bridge
   round-trip + telemetry, presence/heartbeat/offline failure, registration guards + model selection,
   Codex parser/argv unit test, real `eve_bridge.py` subprocess E2E (custom command harness).
+- **M5.1 — self-install + CLI-agent onboarding pages** ✅ — `eve_bridge.py` gains `--install` /
+  `--uninstall` / `--dry-run` / `--config`: copies itself to `~/.local/share/eve-bridge/`
+  (`%LOCALAPPDATA%` on Windows), saves `~/.config/eve-bridge/<system>.config.json`, installs a
+  per-user service (systemd user unit on Linux, LaunchAgent on macOS, HKCU Run entry + detached
+  process on Windows, detached fallback with pid file + log), starts it, polls `/api/state` until
+  the line is online, rolls back on an OpenCode id conflict; `--uninstall` stops the service/pid,
+  removes files/config and unregisters. `/hello/<id>?harness=antigravity|codex|custom` (alias `agy`)
+  renders a one-turn self-onboard page for CLI agents (check CLI → `--install` command → verify →
+  optional MCP/models), so the human only hands over the URL. Generic `/hello` links the tailored
+  pages and switches to `--install`. Tests: 31 (adds config-file-mode subprocess E2E, service-plan
+  + dry-run unit test across linux/darwin/windows, bridge onboarding page test).
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 

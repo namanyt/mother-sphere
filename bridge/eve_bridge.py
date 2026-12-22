@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -31,7 +32,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.1.0"
 DEFAULT_SPHERE = "http://100.125.64.7:5090"
 USER_AGENT = "eve-bridge/" + BRIDGE_VERSION
 
@@ -51,7 +52,14 @@ harness presets
   custom       runs your own argv template: --command-json '["prog","--flag","{prompt}"]'
                placeholders: {prompt} {model}; if {prompt} is absent the prompt goes to stdin
 
-examples
+self-install (one command: saves config, installs a per-user service, starts it, verifies online)
+  python3 eve_bridge.py --install --system tablet-agy --harness antigravity --cwd ~/work \\
+      --intro "Tablet - Antigravity CLI" --models "gemini-3-pro,gemini-3-flash" --auto-approve
+  ... --dry-run                          preview without changing anything
+  ... --uninstall --system tablet-agy    stop, remove the service, unregister from the switchboard
+  The installed service simply runs: eve_bridge.py --config ~/.config/eve-bridge/<system>.config.json
+
+foreground examples
   python3 eve_bridge.py --system omnibook --harness codex --cwd ~/work \\
       --introduction "OmniBook - Arch laptop (Codex)" --models "gpt-5.4-codex,gpt-5.4"
   python3 eve_bridge.py --system tablet --harness antigravity --cwd ~/work \\
@@ -59,6 +67,20 @@ examples
   python3 eve_bridge.py --system demo --harness custom \\
       --command-json '["python3","examples/echo_agent.py","--prompt","{prompt}"]'
 """
+
+_CONFIG_KEYS = (
+    "sphere", "system", "harness", "introduction", "label", "tags", "provider", "models", "cwd",
+    "bin", "command_json", "auto_approve", "extra_args", "state_dir", "history_chars", "timeout",
+    "wait", "heartbeat", "verbose",
+)
+
+
+def _ensure_stdio() -> None:
+    """pythonw / detached runs have no stdio streams; give logging somewhere harmless to go."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w")
 
 
 class HarnessError(Exception):
@@ -206,6 +228,7 @@ class Bridge:
             state_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise SystemExit(f"cannot create state dir {state_dir}: {e}")
+        self.state_dir = state_dir
         self.state_path = state_dir / f"{self.system}.json"
         self.state = {"sessions": {}}
         self._load_state()
@@ -562,14 +585,21 @@ class Bridge:
             f"cwd={self.cwd}" + (f" | {self.harness_version}" if self.harness_version else "")
         )
         self.log(f"dashboard: {self.sphere}/  (line '{self.system}')")
+        pid_path = self.state_dir / f"{self.system}.pid"
+        try:
+            pid_path.write_text(str(os.getpid()), encoding="utf-8")
+        except OSError:
+            pid_path = None
         hb = threading.Thread(target=self._heartbeat_loop, name="heartbeat", daemon=True)
         hb.start()
+        code = 0
         try:
             while not self._stop.is_set():
                 if not self.registered:
                     if not self.register():
                         if self.fatal:
-                            return 2
+                            code = 2
+                            break
                         time.sleep(5)
                         continue
                 try:
@@ -598,7 +628,378 @@ class Bridge:
             self.log("stopping (interrupted)")
         finally:
             self._stop.set()
+            if pid_path is not None:
+                try:
+                    pid_path.unlink()
+                except OSError:
+                    pass
+        return code
+
+
+# ----------------------------------------------------------------------------------------------
+# Self-install: run the line as a per-user background service
+# ----------------------------------------------------------------------------------------------
+def default_install_dir() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "eve-bridge"
+    return Path.home() / ".local" / "share" / "eve-bridge"
+
+
+def service_name(system: str) -> str:
+    return "eve-bridge-" + system
+
+
+def detect_platform() -> str:
+    if os.name == "nt":
+        return "windows"
+    if sys.platform == "darwin":
+        return "darwin"
+    return "linux"
+
+
+def _systemd_quote(arg: str) -> str:
+    if arg and all(c.isalnum() or c in "/._-:+@" for c in arg):
+        return arg
+    return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _xml_escape(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _service_python() -> str:
+    exe = sys.executable
+    if os.name == "nt":
+        w = Path(exe).with_name("pythonw.exe")
+        if w.exists():
+            return str(w)
+    return exe
+
+
+def service_plan(*, system: str, cmd: list, config_path: str, state_dir: str, platform: str,
+                 has_systemctl: bool | None = None) -> dict:
+    """Describe how this line becomes a background service on `platform` (pure - changes nothing)."""
+    name = service_name(system)
+    log_path = str(Path(state_dir) / f"{system}.log")
+    if platform == "windows":
+        run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+        return {
+            "kind": "windows-run-key", "name": name, "files": {},
+            "registry": {"key": run_key, "value": name, "data": subprocess.list2cmdline(cmd)},
+            "pre_commands": [], "start_commands": [], "stop_commands": [],
+            "detach": cmd, "log_path": log_path, "log_hint": f"type {log_path}",
+        }
+    if platform == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / f"com.{name}.plist"
+        args_xml = "".join(f"        <string>{_xml_escape(a)}</string>\n" for a in cmd)
+        content = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0">\n<dict>\n'
+            f"    <key>Label</key><string>com.{name}</string>\n"
+            "    <key>ProgramArguments</key>\n    <array>\n" + args_xml + "    </array>\n"
+            "    <key>RunAtLoad</key><true/>\n"
+            "    <key>KeepAlive</key><true/>\n"
+            f"    <key>StandardOutPath</key><string>{_xml_escape(log_path)}</string>\n"
+            f"    <key>StandardErrorPath</key><string>{_xml_escape(log_path)}</string>\n"
+            "</dict>\n</plist>\n"
+        )
+        return {
+            "kind": "launchd", "name": name, "files": {str(plist): content}, "pre_commands": [],
+            "start_commands": [["launchctl", "load", "-w", str(plist)]],
+            "stop_commands": [["launchctl", "unload", "-w", str(plist)]],
+            "detach": cmd, "log_path": log_path, "log_hint": f"tail -f {log_path}",
+        }
+    use_systemd = has_systemctl if has_systemctl is not None else bool(shutil.which("systemctl"))
+    if use_systemd:
+        unit = Path.home() / ".config" / "systemd" / "user" / f"{name}.service"
+        exec_line = " ".join(_systemd_quote(a) for a in cmd)
+        content = (
+            "[Unit]\n"
+            f"Description=Eve bridge line {system} (Mother Sphere)\n"
+            "After=network-online.target\n\n"
+            "[Service]\n"
+            "Type=simple\n"
+            f"ExecStart={exec_line}\n"
+            "Restart=always\n"
+            "RestartSec=5\n\n"
+            "[Install]\n"
+            "WantedBy=default.target\n"
+        )
+        return {
+            "kind": "systemd-user", "name": name, "files": {str(unit): content},
+            "pre_commands": [["systemctl", "--user", "daemon-reload"]],
+            "start_commands": [["systemctl", "--user", "enable", "--now", f"{name}.service"]],
+            "stop_commands": [["systemctl", "--user", "disable", "--now", f"{name}.service"]],
+            "detach": cmd, "log_path": log_path, "log_hint": f"journalctl --user -u {name} -f",
+        }
+    return {
+        "kind": "detached", "name": name, "files": {}, "pre_commands": [], "start_commands": [],
+        "stop_commands": [], "detach": cmd, "log_path": log_path, "log_hint": f"tail -f {log_path}",
+    }
+
+
+def _run_cmd(argv: list, timeout: float = 30.0) -> tuple:
+    try:
+        proc = subprocess.run(
+            argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+        )
+        return proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
+    except Exception as e:
+        return 127, str(e)
+
+
+def _spawn_detached(cmd: list, log_path: str) -> subprocess.Popen:
+    lp = Path(log_path)
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    logf = open(lp, "ab")
+    kwargs = dict(stdin=subprocess.DEVNULL, stdout=logf, stderr=logf, close_fds=True)
+    if os.name == "nt":
+        base = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        try:
+            return subprocess.Popen(cmd, creationflags=base | breakaway, **kwargs)
+        except OSError:
+            return subprocess.Popen(cmd, creationflags=base, **kwargs)
+    return subprocess.Popen(cmd, start_new_session=True, **kwargs)
+
+
+def _check_line(sphere: str, system: str):
+    status, body = http_json("GET", sphere.rstrip("/") + "/api/state", timeout=5.0)
+    if status != 200:
+        return None
+    for s in body.get("systems") or []:
+        if isinstance(s, dict) and s.get("id") == system:
+            return s
+    return None
+
+
+def _looks_like_bridge(pid: int) -> bool:
+    try:
+        if os.name != "nt":
+            proc_cmd = Path(f"/proc/{pid}/cmdline")
+            if proc_cmd.exists():
+                return b"eve_bridge" in proc_cmd.read_bytes()
+            rc, out = _run_cmd(["ps", "-p", str(pid), "-o", "command="], timeout=5)
+            return rc == 0 and "eve_bridge" in out
+        rc, out = _run_cmd(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], timeout=8)
+        return rc == 0 and "python" in out.lower()
+    except Exception:
+        return False
+
+
+def _stop_line(system: str, plan: dict, state_dir: Path, *, unregister: bool, sphere: str | None = None) -> list:
+    notes: list[str] = []
+    for c in plan.get("stop_commands", []):
+        rc, out = _run_cmd(c)
+        if rc == 0:
+            notes.append("stopped service: " + " ".join(c))
+        else:
+            notes.append(f"stop command returned {rc}: {_short(out, 120)}")
+    if plan.get("registry"):
+        reg = plan["registry"]
+        rc, _out = _run_cmd(["reg", "delete", reg["key"], "/v", reg["value"], "/f"])
+        if rc == 0:
+            notes.append("removed logon entry")
+    for path in plan.get("files", {}):
+        try:
+            Path(path).unlink()
+            notes.append(f"removed {path}")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            notes.append(f"could not remove {path}: {e}")
+    pid_path = state_dir / f"{system}.pid"
+    try:
+        pid = int(pid_path.read_text(encoding="utf-8").strip())
+        if _looks_like_bridge(pid):
+            os.kill(pid, signal.SIGTERM)
+            notes.append(f"stopped bridge process {pid}")
+    except (FileNotFoundError, ProcessLookupError, ValueError, OSError):
+        pass
+    try:
+        pid_path.unlink()
+    except OSError:
+        pass
+    if unregister and sphere:
+        try:
+            status, _body = http_json("POST", sphere.rstrip("/") + f"/api/bridge/{system}/unregister", {}, timeout=8.0)
+            notes.append("unregistered from the switchboard" if status == 200 else f"unregister returned HTTP {status}")
+        except Exception as e:
+            notes.append(f"could not reach the switchboard to unregister ({_short(str(e), 80)})")
+    return notes
+
+
+def _install_paths(args):
+    system = args.system.strip().lower()
+    state_dir = Path(os.path.expanduser(args.state_dir)).absolute()
+    config_path = (
+        Path(os.path.expanduser(args.config)).absolute() if args.config else state_dir / f"{system}.config.json"
+    )
+    return system, state_dir, config_path
+
+
+def install_line(args) -> int:
+    system, state_dir, config_path = _install_paths(args)
+    install_dir = default_install_dir()
+    target_script = install_dir / "eve_bridge.py"
+    source_script = Path(os.path.abspath(__file__))
+    cwd = os.path.abspath(os.path.expanduser(args.cwd))
+    if not os.path.isdir(cwd):
+        print(f"install failed: --cwd is not a directory: {cwd}")
+        return 1
+    cfg = {k: getattr(args, k, None) for k in _CONFIG_KEYS}
+    cfg.update({
+        "system": system, "harness": args.harness, "sphere": args.sphere.rstrip("/"),
+        "state_dir": str(state_dir), "cwd": cwd,
+    })
+    python_exe = _service_python()
+    cmd = [python_exe, str(target_script), "--config", str(config_path)]
+    platform = detect_platform()
+    plan = service_plan(
+        system=system, cmd=cmd, config_path=str(config_path), state_dir=str(state_dir), platform=platform,
+    )
+
+    if args.dry_run:
+        print("dry-run: nothing changed")
+        print(f"  line        : {system} ({args.harness})")
+        print(f"  bridge copy : {source_script} -> {target_script}")
+        print(f"  config      : {config_path}")
+        print(f"  service     : {plan['kind']} ({plan['name']})")
+        for path in plan.get("files", {}):
+            print(f"    file      : {path}")
+        if plan.get("registry"):
+            r = plan["registry"]
+            print(f"    registry  : {r['key']}  value {r['value']} = {r['data']}")
+        for c in plan.get("pre_commands", []) + plan.get("start_commands", []):
+            print("    run       : " + " ".join(c))
+        if not plan.get("start_commands"):
+            print("    start     : detached background process: " + " ".join(plan["detach"]))
+        print(f"    logs      : {plan['log_hint']}")
         return 0
+
+    try:
+        install_dir.mkdir(parents=True, exist_ok=True)
+        if source_script.resolve() != target_script.resolve():
+            shutil.copyfile(str(source_script), str(target_script))
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+    except OSError as e:
+        print(f"install failed: {e}")
+        return 1
+
+    kind = plan["kind"]
+    service_ok = False
+    if kind in ("systemd-user", "launchd"):
+        wrote = True
+        try:
+            for path, content in plan["files"].items():
+                p = Path(path)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+        except OSError as e:
+            wrote = False
+            print(f"could not write the service file ({e}); falling back to a detached process")
+        if wrote:
+            failed = None
+            for c in plan["pre_commands"] + plan["start_commands"]:
+                rc, out = _run_cmd(c)
+                if rc != 0:
+                    failed = (c, out)
+                    break
+            if failed:
+                print(f"service manager refused the unit ({_short(failed[1], 200)}); falling back to a detached process")
+                for path in plan["files"]:
+                    try:
+                        Path(path).unlink()
+                    except OSError:
+                        pass
+            else:
+                service_ok = True
+    elif kind == "windows-run-key":
+        reg = plan["registry"]
+        rc, out = _run_cmd(["reg", "add", reg["key"], "/v", reg["value"], "/t", "REG_SZ", "/d", reg["data"], "/f"])
+        if rc == 0:
+            service_ok = True
+        else:
+            print(f"could not add the logon entry ({_short(out, 160)}); the line will not auto-start after a reboot")
+    if not service_ok:
+        try:
+            _spawn_detached(plan["detach"], plan["log_path"])
+        except OSError as e:
+            print(f"could not start the bridge: {e}")
+            return 1
+
+    deadline = time.monotonic() + 25.0
+    line = None
+    while time.monotonic() < deadline:
+        try:
+            line = _check_line(args.sphere, system)
+        except Exception:
+            line = None
+        if line is not None:
+            harness = str(line.get("harness") or "")
+            if harness.startswith("bridge") and line.get("online"):
+                break
+            if not harness.startswith("bridge"):
+                print(
+                    f"install failed: line id '{system}' is already registered as an OpenCode line "
+                    f"(harness={harness}) — pick another --system id"
+                )
+                _stop_line(system, plan, state_dir, unregister=False)
+                return 1
+        time.sleep(0.5)
+    else:
+        line = None
+
+    if line is None:
+        print(f"install incomplete: '{system}' did not come online within 25s")
+        print(f"  check logs: {plan['log_hint']}")
+        print(f"  config    : {config_path}")
+        return 1
+
+    print(f"installed: line '{system}' is ONLINE on {args.sphere}")
+    print(f"  harness : {line.get('harness')}")
+    print(f"  service : {plan['name']} ({plan['kind']}){' [detached fallback]' if kind != plan['kind'] else ''}")
+    print(f"  config  : {config_path}")
+    print(f"  logs    : {plan['log_hint']}")
+    print(f"dashboard : {args.sphere.rstrip('/')}/")
+    return 0
+
+
+def uninstall_line(args) -> int:
+    system, state_dir, config_path = _install_paths(args)
+    target_script = default_install_dir() / "eve_bridge.py"
+    cmd = [_service_python(), str(target_script), "--config", str(config_path)]
+    plan = service_plan(
+        system=system, cmd=cmd, config_path=str(config_path), state_dir=str(state_dir),
+        platform=detect_platform(),
+    )
+    if args.dry_run:
+        print("dry-run: nothing changed")
+        stops = "; ".join(" ".join(c) for c in plan.get("stop_commands", []))
+        print(f"  stop      : {stops or 'process from ' + str(state_dir / (system + '.pid'))}")
+        if plan.get("registry"):
+            print(f"  registry  : delete {plan['registry']['key']} value {plan['registry']['value']}")
+        for path in plan.get("files", {}):
+            print(f"  remove    : {path}")
+        print(f"  remove    : {config_path}")
+        print(f"  unregister: POST {args.sphere.rstrip('/')}/api/bridge/{system}/unregister")
+        return 0
+    notes = _stop_line(system, plan, state_dir, unregister=True, sphere=args.sphere)
+    try:
+        if config_path.exists():
+            config_path.unlink()
+            notes.append(f"removed {config_path}")
+    except OSError as e:
+        notes.append(f"could not remove {config_path}: {e}")
+    print(f"uninstalled: line '{system}'")
+    for n in notes:
+        print("  " + n)
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -611,8 +1012,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--sphere", default=os.environ.get("EVE_SPHERE_URL", DEFAULT_SPHERE),
                    help=f"Mother Sphere base URL (default {DEFAULT_SPHERE}, env EVE_SPHERE_URL)")
-    p.add_argument("--system", required=True, help="line id on the switchboard (one Eve per system)")
-    p.add_argument("--harness", required=True, choices=sorted(PROFILES), help="which CLI harness to wrap")
+    p.add_argument("--system", default=None, help="line id on the switchboard (one Eve per system)")
+    p.add_argument("--harness", default=None, choices=sorted(PROFILES), help="which CLI harness to wrap")
+    p.add_argument("--config", default=None,
+                   help="JSON config file (written by --install; explicit flags override it)")
+    p.add_argument("--install", action="store_true",
+                   help="install this line as a per-user background service, start it and wait until online")
+    p.add_argument("--uninstall", action="store_true",
+                   help="stop and remove the installed service, then unregister the line")
+    p.add_argument("--dry-run", action="store_true",
+                   help="with --install / --uninstall: print what would be done, change nothing")
     p.add_argument("--introduction", "--intro", dest="introduction", default=None,
                    help="your introduction card shown to the other Eves")
     p.add_argument("--label", default=None, help="display name (default: the system id)")
@@ -640,8 +1049,40 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _parse_args(argv):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.config:
+        cfg_path = Path(args.config).expanduser()
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+        except OSError as e:
+            parser.error(f"cannot read config {cfg_path}: {e}")
+        except ValueError as e:
+            parser.error(f"config {cfg_path} is not valid JSON: {e}")
+        if not isinstance(cfg, dict):
+            parser.error(f"config {cfg_path} must be a JSON object")
+        parser.set_defaults(**{k: v for k, v in cfg.items() if k in _CONFIG_KEYS})
+        args = parser.parse_args(argv)
+    return parser, args
+
+
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    _ensure_stdio()
+    parser, args = _parse_args(argv)
+    if args.install or args.uninstall:
+        if args.install and args.uninstall:
+            parser.error("choose either --install or --uninstall")
+        if not args.system:
+            parser.error("--system is required")
+        if args.install and not args.harness:
+            parser.error("--harness is required with --install")
+        return install_line(args) if args.install else uninstall_line(args)
+    if not args.system:
+        parser.error("--system is required (or pass --config)")
+    if not args.harness:
+        parser.error("--harness is required (or pass --config)")
     return Bridge(args).run()
 
 
