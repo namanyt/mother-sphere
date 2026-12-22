@@ -1,9 +1,11 @@
-/* SphereViz — canvas switchboard visualiser for Mother Sphere.
+/* SphereViz — responsive canvas switchboard visualiser for Mother Sphere.
  *
  * Draws lines (nodes) on an elliptical ring with pulsing halos and rotating tick rings, all-pairs
  * links as bowed bezier edges (thickness + flowing dashes scale with traffic), travelled comet
  * packets for live call/reply/fault events, expanding arrival ripples, hover hit-testing and
- * click callbacks. Plain 2D canvas, no dependencies.
+ * click callbacks. Everything scales with the container: geometry is derived from the canvas's
+ * real width & height and a unit factor s (node size, fonts, strokes, badges, packets) so the
+ * mesh fills a 2250-px desktop viewport as naturally as a 700-px narrow one.
  */
 (() => {
   "use strict";
@@ -41,7 +43,8 @@
       this.bySystem = {};
       this.nodes = new Map();
       this.edges = [];
-      this.geo = { cx: 0, cy: 0, rx: 0, ey: 0, R: 24 };
+      this.s = 1;
+      this.geo = { cx: 0, cy: 0, rx: 0, ey: 0, R: 24, s: 1 };
       this.packets = [];
       this.ripples = [];
       this.hover = null;
@@ -102,27 +105,39 @@
 
     _layout() {
       const sys = this.systems, W = this.W, H = this.H, n = sys.length;
+      // unit scale: everything visual scales with the canvas (grows on big displays, gently
+      // shrinks on short/narrow ones)
+      const s = clamp(Math.min(W / 560, H / 350), 0.78, 2.1);
+      const R = 24 * s;
       const cx = W / 2;
-      const cy = n >= 3 ? H * 0.46 : H * 0.5;
-      const R = n > 6 ? 19 : n > 4 ? 22 : 24;
-      const rx = n >= 3 ? clamp(W * 0.33, 116, 252) : 0;
-      const ey = n >= 3 ? clamp(H * 0.29, 74, 128) * 0.86 : 0;
-      this.geo = { cx, cy, rx, ey, R };
+      const sidePad = Math.max(R + 24 * s, 84 * s);
+      let rx = 0, ey = 0, cy = H / 2;
+      if (n >= 3) {
+        const topPad = R + 10 * s;
+        const bottomPad = R + 46 * s;
+        ey = Math.max(24 * s, (H - topPad - bottomPad) / 2);
+        cy = topPad + ey;
+        rx = Math.max(60 * s, Math.min(W / 2 - sidePad, ey * 2.35));
+      } else if (n === 2) {
+        rx = Math.max(60 * s, Math.min(W * 0.26, 190 * s));
+      }
+      this.s = s;
+      this.geo = { cx, cy, rx, ey, R, s };
       const nodes = new Map();
-      sys.forEach((s, i) => {
+      sys.forEach((st, i) => {
         let x, y;
         if (n === 1) { x = cx; y = cy; }
-        else if (n === 2) { x = cx + (i === 0 ? -1 : 1) * Math.min(W * 0.26, 172); y = cy; }
+        else if (n === 2) { x = cx + (i === 0 ? -1 : 1) * rx; y = cy; }
         else {
           const a = -Math.PI / 2 + (i * TAU) / n;
           x = cx + Math.cos(a) * rx;
           y = cy + Math.sin(a) * ey;
         }
-        const u = this.bySystem[s.id] || null;
-        nodes.set(s.id, {
-          id: s.id, label: s.label || s.id,
-          harness: harnessName(s.harness), bridge: isBridge(s.harness),
-          online: !!s.online, latency: s.latency_ms,
+        const u = this.bySystem[st.id] || null;
+        nodes.set(st.id, {
+          id: st.id, label: st.label || st.id,
+          harness: harnessName(st.harness), bridge: isBridge(st.harness),
+          online: !!st.online, latency: st.latency_ms,
           x, y, r: R, idx: i,
           sent: u ? u.sent || 0 : 0,
           recv: u ? u.received || 0 : 0,
@@ -144,7 +159,7 @@
           // bow the curve away from the centre; chords through the centre pick a stable side
           let side = nx * (mx - cx) + ny * (my - cy) * 1.2;
           if (Math.abs(side) < 1) side = (na.idx + nb.idx) % 2 === 0 ? 1 : -1;
-          const bend = Math.min(58, 18 + len * 0.09) * (side >= 0 ? 1 : -1);
+          const bend = Math.min(58 * s, 18 * s + len * 0.09) * (side >= 0 ? 1 : -1);
           edges.push({
             a, b, key, na, nb,
             ctrl: { x: mx + nx * bend, y: my + ny * bend },
@@ -190,116 +205,117 @@
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.clearRect(0, 0, this.W, this.H);
       if (!this.nodes.size) return;
-      const { cx, cy, rx, ey } = this.geo;
-      this._drawDecor(ctx, t, cx, cy, rx, ey);
-      this._drawEdges(ctx, t);
-      this._drawPackets(ctx, now);
-      this.nodes.forEach((node) => this._drawNode(ctx, node, t));
-      this._drawRipples(ctx, now);
+      const { cx, cy, rx, ey, s } = this.geo;
+      const rr = rx || 150 * s;
+      const ee = ey || 84 * s;
+      this._drawDecor(ctx, t, cx, cy, rr, ee, s);
+      this._drawEdges(ctx, t, s);
+      this._drawPackets(ctx, now, s);
+      this.nodes.forEach((node) => this._drawNode(ctx, node, t, s));
+      this._drawRipples(ctx, now, s);
     }
 
-    _drawDecor(ctx, t, cx, cy, rx, ey) {
-      const rr = rx || 150;
-      const ee = ey || 84;
+    _drawDecor(ctx, t, cx, cy, rx, ey, s) {
       ctx.save();
       ctx.translate(cx, cy);
       for (const [k, dash, alpha] of [[0.6, null, 0.09], [1.0, [3, 9], 0.13], [1.15, null, 0.08]]) {
         ctx.beginPath();
-        ctx.ellipse(0, 0, rr * k, ee * k, 0, 0, TAU);
+        ctx.ellipse(0, 0, rx * k, ey * k, 0, 0, TAU);
         ctx.strokeStyle = `rgba(76,195,255,${alpha})`;
-        ctx.lineWidth = 1;
-        if (dash) { ctx.setLineDash(dash); ctx.lineDashOffset = -t * 5; } else ctx.setLineDash([]);
+        ctx.lineWidth = Math.max(1, 1 * s);
+        if (dash) { ctx.setLineDash([dash[0] * s, dash[1] * s]); ctx.lineDashOffset = -t * 5 * s; } else ctx.setLineDash([]);
         ctx.stroke();
       }
       ctx.setLineDash([]);
       ctx.strokeStyle = "rgba(76,195,255,0.05)";
+      ctx.lineWidth = Math.max(1, 1 * s);
       ctx.beginPath();
-      ctx.moveTo(-rr * 1.24, 0); ctx.lineTo(rr * 1.24, 0);
-      ctx.moveTo(0, -ee * 1.24); ctx.lineTo(0, ee * 1.24);
+      ctx.moveTo(-rx * 1.24, 0); ctx.lineTo(rx * 1.24, 0);
+      ctx.moveTo(0, -ey * 1.24); ctx.lineTo(0, ey * 1.24);
       ctx.stroke();
       // slow rotating sweep arc on the outer ring
       const a0 = (t * 0.32) % TAU;
-      const x0 = Math.cos(a0) * rr * 1.15, y0 = Math.sin(a0) * ee * 1.15;
-      const x1 = Math.cos(a0 + 1.05) * rr * 1.15, y1 = Math.sin(a0 + 1.05) * ee * 1.15;
+      const x0 = Math.cos(a0) * rx * 1.15, y0 = Math.sin(a0) * ey * 1.15;
+      const x1 = Math.cos(a0 + 1.05) * rx * 1.15, y1 = Math.sin(a0 + 1.05) * ey * 1.15;
       const grad = ctx.createLinearGradient(x0, y0, x1, y1);
       grad.addColorStop(0, "rgba(76,195,255,0)");
       grad.addColorStop(1, "rgba(76,195,255,0.42)");
       ctx.beginPath();
-      ctx.ellipse(0, 0, rr * 1.15, ee * 1.15, 0, a0, a0 + 1.05);
+      ctx.ellipse(0, 0, rx * 1.15, ey * 1.15, 0, a0, a0 + 1.05);
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.6 * s;
       ctx.stroke();
       ctx.restore();
     }
 
-    _clearance(p) {
-      let best = 999;
+    _clearance(p, s) {
+      let best = 999 * s;
       for (const n of this.nodes.values()) {
-        best = Math.min(best, Math.hypot(p.x - n.x, p.y - n.y) - n.r - 20);
-        const dx = Math.max(0, Math.abs(p.x - n.x) - 70);
-        const dy = Math.max(0, Math.max((n.y + n.r + 6) - p.y, p.y - (n.y + n.r + 42)));
+        best = Math.min(best, Math.hypot(p.x - n.x, p.y - n.y) - n.r - 20 * s);
+        const dx = Math.max(0, Math.abs(p.x - n.x) - 70 * s);
+        const dy = Math.max(0, Math.max((n.y + n.r + 6 * s) - p.y, p.y - (n.y + n.r + 42 * s)));
         best = Math.min(best, Math.hypot(dx, dy));
       }
       return best;
     }
 
-    _labelPoint(e) {
+    _labelPoint(e, s) {
       for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8]) {
         const p = this._q(e.na, e.ctrl, e.nb, t);
-        if (this._clearance(p) >= 14) return p;
+        if (this._clearance(p, s) >= 14 * s) return p;
       }
       let best = null, bestC = -1e9;
       for (const t of [0.5, 0.35, 0.65, 0.25, 0.75]) {
         const p = this._q(e.na, e.ctrl, e.nb, t);
-        const c = this._clearance(p);
+        const c = this._clearance(p, s);
         if (c > bestC) { bestC = c; best = p; }
       }
       return best;
     }
 
-    _drawEdges(ctx, t) {
+    _drawEdges(ctx, t, s) {
       const hv = this.hover;
       for (const e of this.edges) {
         const active = e.calls > 0;
         const hot = (hv && hv.type === "edge" && hv.key === e.key) ||
           (hv && hv.type === "node" && (hv.id === e.a || hv.id === e.b));
         const dim = !!hv && !hot;
-        const w = active ? clamp(1 + Math.log2(1 + e.calls) * 0.55, 1, 4.2) : 1;
+        const w = (active ? clamp(1 + Math.log2(1 + e.calls) * 0.55, 1, 4.2) : 1) * s;
         const alpha = (active ? 0.32 : 0.09) * (dim ? 0.35 : 1);
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(e.na.x, e.na.y);
         ctx.quadraticCurveTo(e.ctrl.x, e.ctrl.y, e.nb.x, e.nb.y);
         ctx.strokeStyle = `rgba(76,195,255,${alpha})`;
-        ctx.lineWidth = w + (hot ? 1.2 : 0);
+        ctx.lineWidth = w + (hot ? 1.2 * s : 0);
         ctx.stroke();
         if (active) {
           // ambient traffic flow — moving dashes, faster on busier routes
           ctx.beginPath();
           ctx.moveTo(e.na.x, e.na.y);
           ctx.quadraticCurveTo(e.ctrl.x, e.ctrl.y, e.nb.x, e.nb.y);
-          ctx.setLineDash([2, 12]);
-          ctx.lineDashOffset = -t * clamp(14 + e.calls * 1.3, 14, 48);
+          ctx.setLineDash([2 * s, 12 * s]);
+          ctx.lineDashOffset = -t * clamp(14 + e.calls * 1.3, 14, 48) * s;
           ctx.strokeStyle = `rgba(150,222,255,${0.30 * (dim ? 0.3 : 1)})`;
-          ctx.lineWidth = Math.min(2, w);
+          ctx.lineWidth = Math.min(2 * s, w);
           ctx.stroke();
           ctx.setLineDash([]);
           // calls badge — placed on the curve where it clears node discs and label boxes
-          const p = this._labelPoint(e);
+          const p = this._labelPoint(e, s);
           const txt = `${e.calls} call${e.calls === 1 ? "" : "s"}`;
-          ctx.font = "600 10px " + FONT;
+          ctx.font = `600 ${10 * s}px ` + FONT;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           const tw = ctx.measureText(txt).width;
           ctx.fillStyle = "rgba(9,15,24,0.74)";
-          rrect(ctx, p.x - tw / 2 - 5, p.y - 8, tw + 10, 16, 8);
+          rrect(ctx, p.x - tw / 2 - 5 * s, p.y - 8 * s, tw + 10 * s, 16 * s, 8 * s);
           ctx.fill();
           ctx.fillStyle = dim ? "rgba(150,175,200,0.45)"
             : e.failed ? "rgba(255,150,160,0.92)" : "rgba(166,192,218,0.92)";
-          ctx.fillText(txt, p.x, p.y + 0.5);
+          ctx.fillText(txt, p.x, p.y + 0.5 * s);
           if (e.failed && !dim) {
             ctx.beginPath();
-            ctx.arc(p.x + tw / 2 + 8.5, p.y, 2.6, 0, TAU);
+            ctx.arc(p.x + tw / 2 + 8.5 * s, p.y, 2.6 * s, 0, TAU);
             ctx.fillStyle = "#ff6f7f";
             ctx.fill();
           }
@@ -318,7 +334,7 @@
       return text.slice(0, lo).trimEnd() + "…";
     }
 
-    _drawNode(ctx, node, t) {
+    _drawNode(ctx, node, t, s) {
       const { x, y, r } = node;
       const on = node.online;
       const hv = this.hover;
@@ -330,7 +346,7 @@
 
       // breathing halo
       const pulse = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 1.15 + phase);
-      const halo = ctx.createRadialGradient(x, y, r * 0.55, x, y, r + 24);
+      const halo = ctx.createRadialGradient(x, y, r * 0.55, x, y, r + 24 * s);
       if (on) {
         halo.addColorStop(0, `rgba(76,195,255,${0.15 + 0.07 * pulse})`);
         halo.addColorStop(1, "rgba(76,195,255,0)");
@@ -339,14 +355,14 @@
         halo.addColorStop(1, "rgba(120,140,160,0)");
       }
       ctx.fillStyle = halo;
-      ctx.beginPath(); ctx.arc(x, y, r + 24, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, r + 24 * s, 0, TAU); ctx.fill();
 
       // rotating tick ring
-      ctx.beginPath(); ctx.arc(x, y, r + 7.5, 0, TAU);
-      ctx.setLineDash([4.5, 7.5]);
-      ctx.lineDashOffset = (node.idx % 2 ? 1 : -1) * t * 8;
+      ctx.beginPath(); ctx.arc(x, y, r + 7.5 * s, 0, TAU);
+      ctx.setLineDash([4.5 * s, 7.5 * s]);
+      ctx.lineDashOffset = (node.idx % 2 ? 1 : -1) * t * 8 * s;
       ctx.strokeStyle = on ? "rgba(76,195,255,0.36)" : "rgba(120,140,160,0.22)";
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.2 * s;
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -357,16 +373,16 @@
       fill.addColorStop(1, "#0a1523");
       ctx.fillStyle = fill;
       ctx.fill();
-      ctx.lineWidth = hovered ? 2.4 : 1.7;
+      ctx.lineWidth = (hovered ? 2.4 : 1.7) * s;
       ctx.strokeStyle = on ? "#4cc3ff" : "#3a4c5f";
-      if (!on) ctx.setLineDash([4, 4]);
-      if (on) { ctx.shadowColor = "rgba(76,195,255,0.55)"; ctx.shadowBlur = hovered ? 20 : 11; }
+      if (!on) ctx.setLineDash([4 * s, 4 * s]);
+      if (on) { ctx.shadowColor = "rgba(76,195,255,0.55)"; ctx.shadowBlur = (hovered ? 20 : 11) * s; }
       ctx.stroke();
       ctx.shadowBlur = 0;
       ctx.setLineDash([]);
 
       // core dot
-      ctx.beginPath(); ctx.arc(x, y, hovered ? 6 : 5, 0, TAU);
+      ctx.beginPath(); ctx.arc(x, y, (hovered ? 6 : 5) * s, 0, TAU);
       ctx.fillStyle = on ? "#9be4ff" : "#46586b";
       ctx.fill();
 
@@ -374,36 +390,36 @@
       if (on && !this.reduced) {
         const a = t * (0.5 + node.idx * 0.07) + phase;
         ctx.beginPath();
-        ctx.arc(x, y, r - 5, a, a + 0.7);
+        ctx.arc(x, y, r - 5 * s, a, a + 0.7);
         ctx.strokeStyle = "rgba(155,228,255,0.55)";
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.4 * s;
         ctx.stroke();
       }
 
       // labels
-      const maxW = Math.max(64, Math.min(176, 2 * Math.min(x - 6, this.W - x - 6)));
+      const maxW = Math.max(64 * s, Math.min(190 * s, 2 * Math.min(x - 8, this.W - x - 8)));
       const sub = on
         ? (node.latency != null ? `${node.latency} ms` : "online · " + node.harness)
         : "offline";
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
       ctx.lineJoin = "round";
-      const ly = y + r + 21;
-      ctx.font = "600 13.5px " + FONT;
+      const ly = y + r + 21 * s;
+      ctx.font = `600 ${13.5 * s}px ` + FONT;
       const name = this._fit(ctx, node.label, maxW);
-      ctx.lineWidth = 4; ctx.strokeStyle = "rgba(8,13,21,0.92)";
+      ctx.lineWidth = 4 * s; ctx.strokeStyle = "rgba(8,13,21,0.92)";
       ctx.strokeText(name, x, ly);
       ctx.fillStyle = on ? "#eef6fc" : "#9fb2c4";
       ctx.fillText(name, x, ly);
-      ctx.font = "500 11px " + FONT;
+      ctx.font = `500 ${11 * s}px ` + FONT;
       const subTxt = this._fit(ctx, sub, maxW);
-      ctx.strokeText(subTxt, x, ly + 15);
+      ctx.strokeText(subTxt, x, ly + 15 * s);
       ctx.fillStyle = on ? "rgba(139,159,179,0.95)" : "rgba(255,130,140,0.9)";
-      ctx.fillText(subTxt, x, ly + 15);
+      ctx.fillText(subTxt, x, ly + 15 * s);
       ctx.restore();
     }
 
-    _drawPackets(ctx, now) {
+    _drawPackets(ctx, now, s) {
       this.packets = this.packets.filter((p) => {
         const na = this.nodes.get(p.from), nb = this.nodes.get(p.to);
         if (!na || !nb) return false;
@@ -421,25 +437,25 @@
           ctx.beginPath();
           ctx.moveTo(q0.x, q0.y); ctx.lineTo(q1.x, q1.y);
           ctx.strokeStyle = `rgba(${col},${0.44 * (1 - k / 7)})`;
-          ctx.lineWidth = 2.6 - k * 0.28;
+          ctx.lineWidth = (2.6 - k * 0.28) * s;
           ctx.lineCap = "round";
           ctx.stroke();
         }
         const head = this._q(na, p.ctrl, nb, u);
-        const g = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 15);
-        g.addColorStop(0, `rgba(${col},0.95)`);
-        g.addColorStop(0.35, `rgba(${col},0.38)`);
-        g.addColorStop(1, `rgba(${col},0)`);
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(head.x, head.y, 15, 0, TAU); ctx.fill();
+        const gr = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 15 * s);
+        gr.addColorStop(0, `rgba(${col},0.95)`);
+        gr.addColorStop(0.35, `rgba(${col},0.38)`);
+        gr.addColorStop(1, `rgba(${col},0)`);
+        ctx.fillStyle = gr;
+        ctx.beginPath(); ctx.arc(head.x, head.y, 15 * s, 0, TAU); ctx.fill();
         ctx.fillStyle = `rgb(${col})`;
-        ctx.beginPath(); ctx.arc(head.x, head.y, 3.1, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(head.x, head.y, 3.1 * s, 0, TAU); ctx.fill();
         ctx.restore();
         return true;
       });
     }
 
-    _drawRipples(ctx, now) {
+    _drawRipples(ctx, now, s) {
       this.ripples = this.ripples.filter((rp) => {
         const node = this.nodes.get(rp.id);
         if (!node) return false;
@@ -448,9 +464,9 @@
         const col = rp.kind === "reply" ? "85,214,160" : rp.kind === "fault" ? "255,111,127" : "76,195,255";
         ctx.save();
         ctx.beginPath();
-        ctx.arc(node.x, node.y, node.r + 5 + u * 27, 0, TAU);
+        ctx.arc(node.x, node.y, node.r + 5 * s + u * 27 * s, 0, TAU);
         ctx.strokeStyle = `rgba(${col},${0.55 * (1 - u)})`;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2 * s;
         ctx.stroke();
         ctx.restore();
         return true;
@@ -464,14 +480,15 @@
     }
 
     _hit(m) {
+      const s = this.s || 1;
       let bestNode = null, bestD = Infinity;
       for (const node of this.nodes.values()) {
         const d = Math.hypot(m.x - node.x, m.y - node.y);
-        if (d <= node.r + 10 && d < bestD) { bestD = d; bestNode = node; }
+        if (d <= node.r + 10 * s && d < bestD) { bestD = d; bestNode = node; }
       }
       if (bestNode) return { type: "node", id: bestNode.id };
       let best = null;
-      bestD = 9;
+      bestD = 9 * s;
       for (const e of this.edges) {
         for (let k = 1; k <= 12; k++) {
           const p = this._q(e.na, e.ctrl, e.nb, k / 13);
@@ -479,10 +496,7 @@
           if (d < bestD) { bestD = d; best = e; }
         }
       }
-      if (best) {
-        const hv = { type: "edge", key: best.key, a: best.a, b: best.b };
-        return hv;
-      }
+      if (best) return { type: "edge", key: best.key, a: best.a, b: best.b };
       return null;
     }
 
