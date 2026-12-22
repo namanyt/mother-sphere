@@ -1,13 +1,18 @@
-/* SphereViz — 3D circular switchboard visualiser for Mother Sphere.
+/* SphereViz — 3D viewport switchboard visualiser for Mother Sphere.
  *
- * Lines (nodes) sit on a true circle, rendered through a simple perspective camera: each node
- * gets an alternating depth layer (z), yet its projected centre stays EXACTLY on the circle
- * (world radius compensates for perspective) — a proper circle, never an ellipse. Nodes are
- * shaded 3D orbs whose screen size follows depth. All-pairs links are quadratic beziers in 3D
- * (bowed away from the centre + lifted toward the camera) drawn as projected polylines with
- * traffic-weighted thickness/dashes; live call/reply/fault packets are 3D comets that scale with
- * depth; arrival ripples, hover hit-testing (node click → callback, edge click → callback) and
- * HTML tooltips live in screen space.
+ * The switchboard is a real 3D scene rendered on a 2D canvas through a perspective camera:
+ *   • lines (nodes) sit on a true 3D circle in world space — at the default camera (front view)
+ *     the projected ring is EXACTLY a circle (world z-depth is compensated so every projected
+ *     centre lies on the ring); drag to orbit and it becomes a ring in perspective,
+ *   • camera controls: left-drag orbit (azimuth + elevation) · right-drag / shift-drag pan ·
+ *     wheel zoom · double-click reset,
+ *   • all-pairs links are quadratic beziers in 3D (bowed outward + lifted toward the viewer)
+ *     drawn as projected polylines with traffic-weighted thickness / flowing dashes,
+ *   • live call/reply/fault packets travel the 3D curves and scale with depth,
+ *   • sphere-shaded orbs (radial light, rim arc, specular), circular orbit decor sampled and
+ *     projected in 3D so decor moves with the camera,
+ *   • hover hit-testing → HTML tooltips, clean click on a node → callback(id), on a link →
+ *     callback(key).
  */
 (() => {
   "use strict";
@@ -41,6 +46,8 @@
     };
   }
 
+  const DEFAULT_CAM = () => ({ az: 0, el: 0, zoom: 1, px: 0, py: 0 });
+
   class SphereViz {
     constructor(canvas, opts = {}) {
       this.canvas = canvas;
@@ -54,12 +61,15 @@
       this.nodes = new Map();
       this.edges = [];
       this.edgeByKey = new Map();
-      this.s = 1;
-      this.geo = { cx: 0, cy: 0, R: 100, F: 240, rBase: 24, s: 1 };
+      this.cam = DEFAULT_CAM();
       this.packets = [];
       this.ripples = [];
       this.hover = null;
       this._hoverSig = "";
+      this._drag = null;
+      this._suppressClick = false;
+      this._s = 1; this._fs = 1; this._bw = 1;
+      this.geo = { cx: 0, cy: 0, R: 100, F: 300, rBase: 24, s: 1 };
       this.t0 = performance.now();
       this.reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       this.running = false;
@@ -67,8 +77,15 @@
       this._onResize = () => this._resize();
       if (window.ResizeObserver) new ResizeObserver(this._onResize).observe(this.wrap);
       else window.addEventListener("resize", this._onResize);
-      canvas.addEventListener("mousemove", (e) => this._mouse(e));
-      canvas.addEventListener("mouseleave", () => this._leave());
+      canvas.style.cursor = "grab";
+      canvas.addEventListener("pointerdown", (e) => this._down(e));
+      canvas.addEventListener("pointermove", (e) => this._move(e));
+      canvas.addEventListener("pointerup", (e) => this._up(e));
+      canvas.addEventListener("pointercancel", (e) => this._up(e));
+      canvas.addEventListener("pointerleave", () => this._leave());
+      canvas.addEventListener("wheel", (e) => this._wheel(e), { passive: false });
+      canvas.addEventListener("dblclick", () => this._resetCam());
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       canvas.addEventListener("click", (e) => this._click(e));
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) this._loop();
@@ -95,7 +112,75 @@
       });
     }
 
-    // -- layout (3D ring -> perspective projection) --------------------------------
+    resetView() {
+      this._resetCam();
+    }
+
+    // -- camera controls -----------------------------------------------------------
+    _down(e) {
+      const c = this.cam;
+      const mode = (e.button === 2 || e.shiftKey) ? "pan" : "orbit";
+      this._drag = {
+        id: e.pointerId, mode, x: e.clientX, y: e.clientY, moved: false,
+        az: c.az, el: c.el, px: c.px, py: c.py,
+      };
+      try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      this._suppressClick = false;
+      this.hover = null;
+      this._hoverSig = "";
+      if (this.opts.onHover) this.opts.onHover(null, 0, 0);
+      this.canvas.style.cursor = "grabbing";
+    }
+
+    _move(e) {
+      if (this._drag && e.pointerId === this._drag.id) {
+        const d = this._drag;
+        const dx = e.clientX - d.x, dy = e.clientY - d.y;
+        if (!d.moved && Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+        if (!d.moved) return;
+        if (d.mode === "orbit") {
+          this.cam.az = d.az + dx * 0.0075;
+          this.cam.el = clamp(d.el + dy * 0.006, -1.15, 1.15);
+        } else {
+          const lim = 0.85 * Math.max(this.W, this.H);
+          this.cam.px = clamp(d.px + dx, -lim, lim);
+          this.cam.py = clamp(d.py + dy, -lim, lim);
+        }
+        this._cameraChanged();
+        return;
+      }
+      this._mouse(e);
+    }
+
+    _up(e) {
+      if (this._drag && e.pointerId === this._drag.id) {
+        this._suppressClick = this._drag.moved;
+        this._drag = null;
+        try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        this.canvas.style.cursor = "grab";
+      }
+    }
+
+    _wheel(e) {
+      e.preventDefault();
+      this.cam.zoom = clamp(this.cam.zoom * Math.exp(-e.deltaY * 0.0011), 0.5, 2.8);
+      this._cameraChanged();
+    }
+
+    _resetCam() {
+      this.cam = DEFAULT_CAM();
+      this._cameraChanged();
+    }
+
+    _cameraChanged() {
+      this.hover = null;
+      this._hoverSig = "";
+      if (this.opts.onHover) this.opts.onHover(null, 0, 0);
+      this._layout();
+      this.draw();
+    }
+
+    // -- layout: 3D scene -> perspective projection -----------------------------------
     _resize() {
       const rect = this.wrap.getBoundingClientRect();
       const w = Math.max(140, Math.round(rect.width));
@@ -113,47 +198,57 @@
 
     _layout() {
       const sys = this.systems, W = this.W, H = this.H, n = sys.length;
-      const s = clamp(Math.min(W / 560, H / 350), 0.78, 2.1);
+      const s = clamp(Math.min(W / 560, H / 360), 0.8, 1.35);
       const rBase = 24 * s;
-      const topM = rBase + 16 * s;
-      const botM = rBase + 42 * s;
-      const sidePad = Math.max(rBase + 24 * s, 86 * s);
+      const topM = rBase * 1.2 + 14 * s;
+      const botM = rBase * 1.2 + 44 * s;
+      const sidePad = Math.max(rBase + 22 * s, 86 * s);
       const bandH = Math.max(40, H - topM - botM);
       const cx = W / 2;
       const cy = topM + bandH / 2;
-      const R = Math.max(56 * s, Math.min(W / 2 - sidePad, bandH / 2 - 2));
-      const F = R * 2.4;               // camera distance -> perspective strength
-      const depth = R * 0.42 * 0.8;    // z offset of the alternating depth layers
-      this.s = s;
-      this.geo = { cx, cy, R, F, rBase, s };
-      const proj = (x, y, z) => {
-        const k = F / (F - z);
-        return { x: cx + x * k, y: cy + y * k, k };
+      const R0 = Math.max(56 * s, Math.min(W / 2 - sidePad, bandH / 2 - 2));
+      const F = R0 * 3.0; // camera distance (strong perspective when orbited)
+      const cam = this.cam;
+      const ca = Math.cos(cam.az), sa = Math.sin(cam.az);
+      const ce = Math.cos(cam.el), se = Math.sin(cam.el);
+      const Z = cam.zoom;
+      const OX = cx + cam.px, OY = cy + cam.py;
+      const project = (wx, wy, wz) => {
+        const x1 = wx * ca - wz * sa;      // orbit around the vertical (Y) axis
+        const z1 = wx * sa + wz * ca;
+        const y2 = wy * ce - z1 * se;      // elevation (pitch) around X
+        const z2 = wy * se + z1 * ce;
+        const k = F / (F - z2);
+        return { x: OX + x1 * k * Z, y: OY + y2 * k * Z, k: k * Z, vz: z2 };
       };
-      this._proj = proj;
+      this._proj = project;
+      this._s = s;
+      this._fs = s * clamp(Math.sqrt(Z), 0.8, 1.5);          // text / badge / spacing scale
+      this._bw = s * clamp(Math.pow(Z, 0.6), 0.75, 1.5);     // stroke / dash scale
+      this.geo = { cx, cy, R: R0, F, rBase, s };
 
       const nodes = new Map();
+      const depthZ = R0 * 0.30;
       sys.forEach((st, i) => {
         let ang = null;
         if (n === 1) ang = null;
-        else if (n === 2) ang = i === 0 ? Math.PI : 0; // left / right
-        else ang = -Math.PI / 2 + (i * TAU) / n;        // clockwise from the top
-        const z = ang === null ? 0 : (i % 2 === 0 ? depth : -depth);
-        const k = F / (F - z);
-        // world radius compensates for perspective so the projected centre lies EXACTLY on the
-        // circle of radius R (no ellipse, ever) — depth shows in orb size, not in squashed axes
-        const Rw = ang === null ? 0 : R / k;
+        else if (n === 2) ang = i === 0 ? Math.PI : 0;     // left / right
+        else ang = -Math.PI / 2 + (i * TAU) / n;            // clockwise from the top
+        const z = ang === null ? 0 : (i % 2 === 0 ? depthZ : -depthZ);
+        // compensate world radius for the depth layer: at the default camera every projected
+        // centre lands EXACTLY on the circle of radius R0 (no ellipse)
+        const kz = F / (F - z);
+        const Rw = ang === null ? 0 : R0 / kz;
         const wx = ang === null ? 0 : Math.cos(ang) * Rw;
         const wy = ang === null ? 0 : Math.sin(ang) * Rw;
-        const x = ang === null ? cx : cx + wx * k;
-        const y = ang === null ? cy : cy + wy * k;
-        const r = rBase * k;
+        const p = project(wx, wy, z);
         const u = this.bySystem[st.id] || null;
         nodes.set(st.id, {
           id: st.id, label: st.id,
           harness: harnessName(st.harness), bridge: isBridge(st.harness),
           online: !!st.online, latency: st.latency_ms,
-          x, y, z, wx, wy, r, idx: i,
+          x: p.x, y: p.y, r: rBase * p.k, vz: p.vz,
+          wx, wy, wz: z, idx: i,
         });
       });
       this.nodes = nodes;
@@ -168,26 +263,26 @@
           const na = nodes.get(a), nb = nodes.get(b);
           const key = `${a}--${b}`;
           const rt = this.byRoute[key] || null;
-          // 3D control point: bow the chord away from the centre in XY + lift toward the camera
-          const mx = (na.wx + nb.wx) / 2, my = (na.wy + nb.wy) / 2, mz = (na.z + nb.z) / 2;
+          const mx = (na.wx + nb.wx) / 2, my = (na.wy + nb.wy) / 2, mz = (na.wz + nb.wz) / 2;
           const dx = nb.wx - na.wx, dy = nb.wy - na.wy;
           const len = Math.hypot(dx, dy) || 1;
           let ux, uy;
           const mlen = Math.hypot(mx, my);
-          if (mlen > 0.06 * R) {
+          if (mlen > 0.06 * R0) {
             ux = mx / mlen; uy = my / mlen;
           } else {
             const sign = (na.idx + nb.idx) % 2 === 0 ? 1 : -1;
             ux = (-dy / len) * sign; uy = (dx / len) * sign;
           }
-          const bend = Math.min(0.30 * R, 16 * s + len * 0.10);
-          const c3 = { x: mx + ux * bend, y: my + uy * bend, z: mz + R * 0.30 };
-          const wa = { x: na.wx, y: na.wy, z: na.z };
-          const wb = { x: nb.wx, y: nb.wy, z: nb.z };
+          const bend = Math.min(0.30 * R0, 16 * s + len * 0.10);
+          const c3 = { x: mx + ux * bend, y: my + uy * bend, z: mz + R0 * 0.30 };
+          const wa = { x: na.wx, y: na.wy, z: na.wz };
+          const wb = { x: nb.wx, y: nb.wy, z: nb.wz };
           const pts = [];
           for (let k2 = 0; k2 <= SAMPLES; k2++) {
             const q3 = quad3(wa, c3, wb, k2 / SAMPLES);
-            pts.push(proj(q3.x, q3.y, q3.z));
+            const p = project(q3.x, q3.y, q3.z);
+            pts.push({ x: p.x, y: p.y, k: p.k });
           }
           const e = {
             a, b, key, na, nb, wa, wb, c3, pts,
@@ -228,46 +323,22 @@
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.clearRect(0, 0, this.W, this.H);
       if (!this.nodes.size) return;
-      const { cx, cy, R, s } = this.geo;
-      this._drawDecor(ctx, t, cx, cy, R, s);
-      this._drawEdges(ctx, t, s);
-      this._drawPackets(ctx, now, s);
-      const ordered = [...this.nodes.values()].sort((a, b) => a.z - b.z); // far -> near
-      for (const node of ordered) this._drawNode(ctx, node, t, s);
-      this._drawRipples(ctx, now, s);
+      this._drawDecor(ctx, t);
+      this._drawEdges(ctx, t);
+      this._drawPackets(ctx, now);
+      const ordered = [...this.nodes.values()].sort((a, b) => a.vz - b.vz); // far -> near
+      for (const node of ordered) this._drawNode(ctx, node, t);
+      this._drawRipples(ctx, now);
     }
 
-    _drawDecor(ctx, t, cx, cy, R, s) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      for (const [k, dash, alpha] of [[0.55, null, 0.09], [1.0, [3, 9], 0.12], [1.15, null, 0.08]]) {
-        ctx.beginPath();
-        ctx.arc(0, 0, R * k, 0, TAU);
-        ctx.strokeStyle = `rgba(76,195,255,${alpha})`;
-        ctx.lineWidth = Math.max(1, 1 * s);
-        if (dash) { ctx.setLineDash([dash[0] * s, dash[1] * s]); ctx.lineDashOffset = -t * 5 * s; } else ctx.setLineDash([]);
-        ctx.stroke();
+    _ringPts(radius, segs, a0, a1) {
+      const P = this._proj;
+      const pts = [];
+      for (let i = 0; i <= segs; i++) {
+        const a = a0 + ((a1 - a0) * i) / segs;
+        pts.push(P(Math.cos(a) * radius, Math.sin(a) * radius, 0));
       }
-      ctx.setLineDash([]);
-      ctx.strokeStyle = "rgba(76,195,255,0.05)";
-      ctx.lineWidth = Math.max(1, 1 * s);
-      ctx.beginPath();
-      ctx.moveTo(-R * 1.26, 0); ctx.lineTo(R * 1.26, 0);
-      ctx.moveTo(0, -R * 1.26); ctx.lineTo(0, R * 1.26);
-      ctx.stroke();
-      // slow rotating sweep arc on the outer ring
-      const a0 = (t * 0.32) % TAU;
-      const x0 = Math.cos(a0) * R * 1.15, y0 = Math.sin(a0) * R * 1.15;
-      const x1 = Math.cos(a0 + 1.05) * R * 1.15, y1 = Math.sin(a0 + 1.05) * R * 1.15;
-      const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-      grad.addColorStop(0, "rgba(76,195,255,0)");
-      grad.addColorStop(1, "rgba(76,195,255,0.42)");
-      ctx.beginPath();
-      ctx.arc(0, 0, R * 1.15, a0, a0 + 1.05);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.6 * s;
-      ctx.stroke();
-      ctx.restore();
+      return pts;
     }
 
     _poly(ctx, pts) {
@@ -276,38 +347,76 @@
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     }
 
+    _drawDecor(ctx, t) {
+      const R0 = this.geo.R, s = this._s;
+      ctx.save();
+      ctx.lineJoin = "round";
+      for (const [k, dash, alpha, speed] of [[0.55, null, 0.09, 0], [1.0, [3, 9], 0.12, 5], [1.15, null, 0.08, 0]]) {
+        this._poly(ctx, this._ringPts(R0 * k, 80, 0, TAU));
+        ctx.strokeStyle = `rgba(76,195,255,${alpha})`;
+        ctx.lineWidth = Math.max(1, 1 * s);
+        if (dash) { ctx.setLineDash([dash[0] * s, dash[1] * s]); ctx.lineDashOffset = -t * speed * s; } else ctx.setLineDash([]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "rgba(76,195,255,0.05)";
+      ctx.lineWidth = Math.max(1, 1 * s);
+      ctx.beginPath();
+      for (const seg of [[-1.26, 0, 1.26, 0], [0, -1.26, 0, 1.26]]) {
+        const a = this._proj(seg[0] * R0, seg[1] * R0, 0);
+        const b = this._proj(seg[2] * R0, seg[3] * R0, 0);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+      // slow rotating sweep arc on the outer ring (projected from 3D)
+      const a0 = (t * 0.32) % TAU;
+      const pts = this._ringPts(R0 * 1.15, 16, a0, a0 + 1.05);
+      const first = pts[0], last = pts[pts.length - 1];
+      const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
+      grad.addColorStop(0, "rgba(76,195,255,0)");
+      grad.addColorStop(1, "rgba(76,195,255,0.42)");
+      this._poly(ctx, pts);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.6 * s;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     _ptAt(e, t) {
       const i = clamp(Math.round(t * (e.pts.length - 1)), 0, e.pts.length - 1);
       return e.pts[i];
     }
 
-    _clearance(p, s) {
-      let best = 999 * s;
+    _clearance(p) {
+      const fs = this._fs;
+      let best = 999 * fs;
       for (const n of this.nodes.values()) {
-        best = Math.min(best, Math.hypot(p.x - n.x, p.y - n.y) - n.r - 20 * s);
-        const dx = Math.max(0, Math.abs(p.x - n.x) - 70 * s);
-        const dy = Math.max(0, Math.max((n.y + n.r + 6 * s) - p.y, p.y - (n.y + n.r + 42 * s)));
+        best = Math.min(best, Math.hypot(p.x - n.x, p.y - n.y) - n.r - 20 * fs);
+        const dx = Math.max(0, Math.abs(p.x - n.x) - 70 * fs);
+        const dy = Math.max(0, Math.max((n.y + n.r + 6 * fs) - p.y, p.y - (n.y + n.r + 42 * fs)));
         best = Math.min(best, Math.hypot(dx, dy));
       }
       return best;
     }
 
-    _labelPoint(e, s) {
+    _labelPoint(e) {
+      const fs = this._fs;
       for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8]) {
         const p = this._ptAt(e, t);
-        if (this._clearance(p, s) >= 14 * s) return p;
+        if (this._clearance(p) >= 14 * fs) return p;
       }
       let best = null, bestC = -1e9;
       for (const t of [0.5, 0.35, 0.65, 0.25, 0.75]) {
         const p = this._ptAt(e, t);
-        const c = this._clearance(p, s);
+        const c = this._clearance(p);
         if (c > bestC) { bestC = c; best = p; }
       }
       return best;
     }
 
-    _drawEdges(ctx, t, s) {
+    _drawEdges(ctx, t) {
       const hv = this.hover;
+      const s = this._s, fs = this._fs, bw = this._bw;
       const n = this.nodes.size;
       const ranked = this.edges.filter((e) => e.calls > 0).sort((a, b) => b.calls - a.calls);
       const maxBadges = n <= 4 ? ranked.length : n <= 6 ? 5 : 4;
@@ -317,43 +426,43 @@
         const hot = (hv && hv.type === "edge" && hv.key === e.key) ||
           (hv && hv.type === "node" && (hv.id === e.a || hv.id === e.b));
         const dim = !!hv && !hot;
-        const kMid = clamp(e.pts[e.pts.length >> 1].k || 1, 0.8, 1.35);
+        const kMid = clamp(e.pts[e.pts.length >> 1].k || 1, 0.8, 1.4);
         const vol = clamp(Math.log2(1 + e.calls) / 5, 0, 1);
-        const w = (active ? clamp(1 + Math.log2(1 + e.calls) * 0.55, 1, 4.2) : 1) * s * kMid;
+        const w = (active ? clamp(1 + Math.log2(1 + e.calls) * 0.55, 1, 4.2) : 1) * bw * kMid;
         const alpha = (active ? 0.10 + 0.26 * vol : 0.08) * (dim ? 0.35 : 1) * kMid;
         ctx.save();
         ctx.lineJoin = "round";
         this._poly(ctx, e.pts);
         ctx.strokeStyle = `rgba(76,195,255,${alpha})`;
-        ctx.lineWidth = w + (hot ? 1.2 * s : 0);
+        ctx.lineWidth = w + (hot ? 1.2 * bw : 0);
         ctx.stroke();
         if (active) {
           this._poly(ctx, e.pts);
           ctx.setLineDash([2 * s, 12 * s]);
-          ctx.lineDashOffset = -t * clamp(14 + e.calls * 1.3, 14, 48) * s;
+          ctx.lineDashOffset = -t * clamp(14 + e.calls * 1.3, 14, 48) * bw;
           ctx.strokeStyle = `rgba(150,222,255,${(0.07 + 0.23 * vol) * (dim ? 0.3 : 1)})`;
-          ctx.lineWidth = Math.min(2 * s, w);
+          ctx.lineWidth = Math.min(2 * bw, w);
           ctx.stroke();
           ctx.setLineDash([]);
           if (!badgeKeys.has(e.key) && !hot) {
             ctx.restore();
             continue;
           }
-          const p = this._labelPoint(e, s);
+          const p = this._labelPoint(e);
           const txt = `${e.calls} call${e.calls === 1 ? "" : "s"}`;
-          ctx.font = `600 ${10 * s}px ` + FONT;
+          ctx.font = `600 ${10 * fs}px ` + FONT;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           const tw = ctx.measureText(txt).width;
           ctx.fillStyle = "rgba(9,15,24,0.74)";
-          rrect(ctx, p.x - tw / 2 - 5 * s, p.y - 8 * s, tw + 10 * s, 16 * s, 8 * s);
+          rrect(ctx, p.x - tw / 2 - 5 * fs, p.y - 8 * fs, tw + 10 * fs, 16 * fs, 8 * fs);
           ctx.fill();
           ctx.fillStyle = dim ? "rgba(150,175,200,0.45)"
             : e.failed ? "rgba(255,150,160,0.92)" : "rgba(166,192,218,0.92)";
-          ctx.fillText(txt, p.x, p.y + 0.5 * s);
+          ctx.fillText(txt, p.x, p.y + 0.5 * fs);
           if (e.failed && !dim) {
             ctx.beginPath();
-            ctx.arc(p.x + tw / 2 + 8.5 * s, p.y, 2.6 * s, 0, TAU);
+            ctx.arc(p.x + tw / 2 + 8.5 * fs, p.y, 2.6 * fs, 0, TAU);
             ctx.fillStyle = "#ff6f7f";
             ctx.fill();
           }
@@ -372,8 +481,9 @@
       return text.slice(0, lo).trimEnd() + "…";
     }
 
-    _drawNode(ctx, node, t, s) {
+    _drawNode(ctx, node, t) {
       const { x, y, r } = node;
+      const s = this._s, fs = this._fs;
       const on = node.online;
       const hv = this.hover;
       const hovered = !!hv && hv.type === "node" && hv.id === node.id;
@@ -384,7 +494,7 @@
 
       // breathing halo
       const pulse = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 1.15 + phase);
-      const halo = ctx.createRadialGradient(x, y, r * 0.55, x, y, r + 24 * s);
+      const halo = ctx.createRadialGradient(x, y, r * 0.55, x, y, r + 24 * fs);
       if (on) {
         halo.addColorStop(0, `rgba(76,195,255,${0.15 + 0.07 * pulse})`);
         halo.addColorStop(1, "rgba(76,195,255,0)");
@@ -393,14 +503,14 @@
         halo.addColorStop(1, "rgba(120,140,160,0)");
       }
       ctx.fillStyle = halo;
-      ctx.beginPath(); ctx.arc(x, y, r + 24 * s, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, r + 24 * fs, 0, TAU); ctx.fill();
 
       // rotating tick ring
-      ctx.beginPath(); ctx.arc(x, y, r + 7.5 * s, 0, TAU);
-      ctx.setLineDash([4.5 * s, 7.5 * s]);
-      ctx.lineDashOffset = (node.idx % 2 ? 1 : -1) * t * 8 * s;
+      ctx.beginPath(); ctx.arc(x, y, r + 7.5 * fs, 0, TAU);
+      ctx.setLineDash([4.5 * fs, 7.5 * fs]);
+      ctx.lineDashOffset = (node.idx % 2 ? 1 : -1) * t * 8 * fs;
       ctx.strokeStyle = on ? "rgba(76,195,255,0.36)" : "rgba(120,140,160,0.22)";
-      ctx.lineWidth = 1.2 * s;
+      ctx.lineWidth = 1.2 * fs;
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -425,16 +535,16 @@
       ctx.fill();
       // outline ring + glow
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
-      ctx.lineWidth = (hovered ? 2.4 : 1.7) * s;
+      ctx.lineWidth = (hovered ? 2.4 : 1.7) * fs;
       ctx.strokeStyle = on ? "#4cc3ff" : "#3a4c5f";
-      if (!on) ctx.setLineDash([4 * s, 4 * s]);
-      if (on) { ctx.shadowColor = "rgba(76,195,255,0.55)"; ctx.shadowBlur = (hovered ? 20 : 11) * s; }
+      if (!on) ctx.setLineDash([4 * fs, 4 * fs]);
+      if (on) { ctx.shadowColor = "rgba(76,195,255,0.55)"; ctx.shadowBlur = (hovered ? 20 : 11) * fs; }
       ctx.stroke();
       ctx.shadowBlur = 0;
       ctx.setLineDash([]);
 
       // core dot
-      ctx.beginPath(); ctx.arc(x, y, (hovered ? 5.5 : 4.5) * s, 0, TAU);
+      ctx.beginPath(); ctx.arc(x, y, (hovered ? 5.5 : 4.5) * fs, 0, TAU);
       ctx.fillStyle = on ? "#bdeeff" : "#46586b";
       ctx.fill();
 
@@ -442,43 +552,44 @@
       if (on && !this.reduced) {
         const a = t * (0.5 + node.idx * 0.07) + phase;
         ctx.beginPath();
-        ctx.arc(x, y, r - 5 * s, a, a + 0.7);
+        ctx.arc(x, y, r - 5 * fs, a, a + 0.7);
         ctx.strokeStyle = "rgba(155,228,255,0.55)";
-        ctx.lineWidth = 1.4 * s;
+        ctx.lineWidth = 1.4 * fs;
         ctx.stroke();
       }
 
       // labels
-      const maxW = Math.max(64 * s, Math.min(190 * s, 2 * Math.min(x - 8, this.W - x - 8)));
+      const maxW = Math.max(64 * fs, Math.min(190 * fs, 2 * Math.min(x - 8, this.W - x - 8)));
       const sub = on
         ? (node.latency != null ? `${node.latency} ms` : "online")
         : "offline";
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
       ctx.lineJoin = "round";
-      const ly = y + r + 21 * s;
-      let fsize = 13.5 * s;
+      const ly = y + r + 21 * fs;
+      let fsize = 13.5 * fs;
       ctx.font = `600 ${fsize}px ` + FONT;
       let name = node.label;
       const fullW = ctx.measureText(name).width;
       if (fullW > maxW) {
-        const shrunk = Math.max(10.5 * s, fsize * (maxW / fullW));
-        if (shrunk >= 11.5 * s) { fsize = shrunk; ctx.font = `600 ${fsize}px ` + FONT; }
+        const shrunk = Math.max(10.5 * fs, fsize * (maxW / fullW));
+        if (shrunk >= 11.5 * fs) { fsize = shrunk; ctx.font = `600 ${fsize}px ` + FONT; }
         name = this._fit(ctx, name, maxW);
       }
-      ctx.lineWidth = 4 * s; ctx.strokeStyle = "rgba(8,13,21,0.92)";
+      ctx.lineWidth = 4 * fs; ctx.strokeStyle = "rgba(8,13,21,0.92)";
       ctx.strokeText(name, x, ly);
       ctx.fillStyle = on ? "#eef6fc" : "#9fb2c4";
       ctx.fillText(name, x, ly);
-      ctx.font = `500 ${11 * s}px ` + FONT;
+      ctx.font = `500 ${11 * fs}px ` + FONT;
       const subTxt = this._fit(ctx, sub, maxW);
-      ctx.strokeText(subTxt, x, ly + 15 * s);
+      ctx.strokeText(subTxt, x, ly + 15 * fs);
       ctx.fillStyle = on ? "rgba(139,159,179,0.95)" : "rgba(255,130,140,0.9)";
-      ctx.fillText(subTxt, x, ly + 15 * s);
+      ctx.fillText(subTxt, x, ly + 15 * fs);
       ctx.restore();
     }
 
-    _drawPackets(ctx, now, s) {
+    _drawPackets(ctx, now) {
+      const fs = this._fs, bw = this._bw;
       this.packets = this.packets.filter((p) => {
         if (!this.nodes.has(p.from) || !this.nodes.has(p.to)) return false;
         const key = p.from < p.to ? `${p.from}--${p.to}` : `${p.to}--${p.from}`;
@@ -497,33 +608,33 @@
           return this._proj(q3.x, q3.y, q3.z);
         };
         ctx.save();
-        // trailing streak
         for (let k = 6; k >= 1; k--) {
           const u0 = clamp(u - (k - 1) * 0.032, 0, 1), u1 = clamp(u - k * 0.032, 0, 1);
           const q0 = projAt(u0), q1 = projAt(u1);
           ctx.beginPath();
           ctx.moveTo(q0.x, q0.y); ctx.lineTo(q1.x, q1.y);
           ctx.strokeStyle = `rgba(${col},${0.44 * (1 - k / 7)})`;
-          ctx.lineWidth = (2.6 - k * 0.28) * s;
+          ctx.lineWidth = (2.6 - k * 0.28) * bw;
           ctx.lineCap = "round";
           ctx.stroke();
         }
         const head = projAt(u);
-        const kk = clamp(head.k || 1, 0.8, 1.5);
-        const gr = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 15 * s * kk);
+        const kk = clamp(head.k || 1, 0.75, 1.6);
+        const gr = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 15 * fs * kk);
         gr.addColorStop(0, `rgba(${col},0.95)`);
         gr.addColorStop(0.35, `rgba(${col},0.38)`);
         gr.addColorStop(1, `rgba(${col},0)`);
         ctx.fillStyle = gr;
-        ctx.beginPath(); ctx.arc(head.x, head.y, 15 * s * kk, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(head.x, head.y, 15 * fs * kk, 0, TAU); ctx.fill();
         ctx.fillStyle = `rgb(${col})`;
-        ctx.beginPath(); ctx.arc(head.x, head.y, 3.1 * s * kk, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(head.x, head.y, 3.1 * fs * kk, 0, TAU); ctx.fill();
         ctx.restore();
         return true;
       });
     }
 
-    _drawRipples(ctx, now, s) {
+    _drawRipples(ctx, now) {
+      const fs = this._fs;
       this.ripples = this.ripples.filter((rp) => {
         const node = this.nodes.get(rp.id);
         if (!node) return false;
@@ -532,9 +643,9 @@
         const col = rp.kind === "reply" ? "85,214,160" : rp.kind === "fault" ? "255,111,127" : "76,195,255";
         ctx.save();
         ctx.beginPath();
-        ctx.arc(node.x, node.y, node.r + 5 * s + u * 27 * s, 0, TAU);
+        ctx.arc(node.x, node.y, node.r + 5 * fs + u * 27 * fs, 0, TAU);
         ctx.strokeStyle = `rgba(${col},${0.55 * (1 - u)})`;
-        ctx.lineWidth = 2 * s;
+        ctx.lineWidth = 2 * fs;
         ctx.stroke();
         ctx.restore();
         return true;
@@ -548,15 +659,15 @@
     }
 
     _hit(m) {
-      const s = this.s || 1;
+      const fs = this._fs || 1;
       let bestNode = null, bestD = Infinity;
       for (const node of this.nodes.values()) {
         const d = Math.hypot(m.x - node.x, m.y - node.y);
-        if (d <= node.r + 10 * s && d < bestD) { bestD = d; bestNode = node; }
+        if (d <= node.r + 10 * fs && d < bestD) { bestD = d; bestNode = node; }
       }
       if (bestNode) return { type: "node", id: bestNode.id };
       let best = null;
-      bestD = 9 * s;
+      bestD = 9 * fs;
       for (const e of this.edges) {
         for (const p of e.pts) {
           const d = Math.hypot(m.x - p.x, m.y - p.y);
@@ -576,19 +687,21 @@
         this.hover = hit;
         if (this.reduced) this.draw();
       }
-      this.canvas.style.cursor = hit ? "pointer" : "default";
+      if (!this._drag) this.canvas.style.cursor = hit ? "pointer" : "grab";
       if (this.opts.onHover) this.opts.onHover(hit, m.x, m.y);
     }
 
     _leave() {
+      if (this._drag) return;
       this.hover = null;
       this._hoverSig = "";
-      this.canvas.style.cursor = "default";
+      this.canvas.style.cursor = "grab";
       if (this.reduced) this.draw();
       if (this.opts.onHover) this.opts.onHover(null, 0, 0);
     }
 
     _click(e) {
+      if (this._suppressClick) { this._suppressClick = false; return; }
       const hit = this._hit(this._localMouse(e));
       if (!hit) return;
       if (hit.type === "node") {
