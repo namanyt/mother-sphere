@@ -7,6 +7,7 @@ import mimetypes
 import time
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from .errors import SphereError, error_payload
 from .hub import Hub, utcnow
@@ -56,7 +57,7 @@ class Conversation:
         default_timeout_s: int = 600, max_timeout_s: int = 3600,
         max_depth: int = 3, burst_window_s: float = 120.0, burst_limit: int = 20,
         settle_timeout_s: int = 1800, notify_async: bool = True,
-        max_file_bytes: int = 20 * 1024 * 1024,
+        max_file_bytes: int = 20 * 1024 * 1024, public_url: str = "",
     ):
         self.store = store
         self.hub = hub
@@ -70,6 +71,10 @@ class Conversation:
         self.notify_async = notify_async
         self.max_file_bytes = max_file_bytes
         self.max_files_per_message = 10
+        # Public base URL for attachment download links (MOTHER_SPHERE_PUBLIC_URL); when unset we
+        # fall back to the MCP request host seen by the most recent ask_agent call.
+        self.public_url = (public_url or "").strip().rstrip("/")
+        self._last_base_url = ""
         # waiter_system -> {target_system, ...}: refuse calls back into an agent that is waiting on you
         self._waiting: dict[str, set[str]] = {}
         # pair_key -> [monotonic timestamps] for the burst circuit breaker
@@ -161,12 +166,42 @@ class Conversation:
                 ids.append(str(f["id"]))
         return [_file_meta(m) for m in self.store.get_files_meta(ids)]
 
+    def _attachment_block(self, meta_list: list[dict], base_url: str | None = None) -> str:
+        """Text manifest listing attachments with switchboard download URLs.
+
+        Appended to every delivered message (and late-reply notification) that carries files so a
+        receiver whose model can't read a native attachment — e.g. a PDF on a text-only model —
+        can still download it from the switchboard with its shell tools.
+        """
+        if not meta_list:
+            return ""
+        base = (self.public_url or base_url or self._last_base_url or "").strip().rstrip("/")
+        lines = [
+            f"[mother-sphere] Attachments ({len(meta_list)}) — stored on the switchboard; "
+            "download with GET:"
+        ]
+        for f in meta_list:
+            name = f.get("name") or f.get("id") or "file"
+            mime = f.get("mime") or "application/octet-stream"
+            size = f.get("size")
+            info = f"{mime}, {int(size):,} bytes" if isinstance(size, (int, float)) else str(mime)
+            fid = quote(str(f.get("id") or ""), safe="")
+            url = f"{base}/api/files/{fid}" if base else f"/api/files/{fid}"
+            lines.append(f"- {name} ({info}): {url}")
+        lines.append("If your model can't read an attachment natively, download it from its URL.")
+        return "\n".join(lines)
+
     # -- delivery ----------------------------------------------------------
     async def deliver(
         self, from_sys: str, to_sys: str, text: str, delivery: str = "steer", *,
         depth: int = 0, caller_session: str | None = None, files: list[dict] | None = None,
+        base_url: str | None = None,
     ) -> dict:
-        """Deliver a message into the target's thread session. Returns the message record (CDR)."""
+        """Deliver a message into the target's thread session. Returns the message record (CDR).
+
+        Attachments are delivered natively (OpenCode prompt files / bridge local paths) and the
+        message text also carries a download-URL manifest (`_attachment_block`).
+        """
         thread = self.ensure_thread(from_sys, to_sys)
         target = self.registry.get(to_sys)
         if not target:
@@ -189,6 +224,10 @@ class Conversation:
         adapter = self.registry.adapter_for(target)
         hdr = f"[line@{from_sys} → you]" + (f" · depth {depth}/{self.max_depth}" if depth else "")
         formatted = f"{hdr}\n{text}" if text else hdr
+        if file_meta:
+            block = self._attachment_block(file_meta, base_url)
+            if block:
+                formatted = f"{formatted}\n\n{block}"
         meta = {"mother_sphere": {"message_id": msg_id, "thread_id": thread["id"], "from": from_sys, "to": to_sys}}
         sid: str | None = None
         try:
@@ -397,6 +436,11 @@ class Conversation:
             f"\"{(msg['text'] or '')[:100]}\":\n\n{snippet}\n\n"
             f"(message {msg['id']} — the reply is recorded; continue the thread with ask_agent if needed)"
         )
+        reply_meta = [_file_meta(f) for f in (reply_files or [])]
+        if reply_meta:
+            block = self._attachment_block(reply_meta)
+            if block:
+                note = f"{note}\n\n{block}"
         note_id = "msg_spn" + str(msg["id"])[-20:]
         files = self._files_with_data(reply_files or [])
         try:
@@ -465,13 +509,17 @@ class Conversation:
         self, from_sys: str, to_sys: str, message: str, *,
         wait: bool = True, timeout_s: int | None = None, delivery: str = "steer",
         caller_session: str | None = None, files: list[str] | None = None,
+        base_url: str | None = None,
     ) -> dict:
         """Caller-facing ask: validate input, check the guardrails, deliver the message and
         optionally wait for its reply (see docs/architecture.md §3 and docs/protocol.md §1).
 
         `files` are local paths on the caller's machine (read through its OpenCode fs API) to
-        attach to the outgoing message. Returns the MCP result dict (ok/state/reply/...).
+        attach to the outgoing message. `base_url` is the switchboard URL the caller used (for
+        attachment download links in the delivered text). Returns the MCP result dict.
         """
+        if base_url:
+            self._last_base_url = str(base_url).strip().rstrip("/")
         if from_sys == to_sys:
             return {"ok": False, "error": "self_message", "detail": "you cannot message yourself over mother-sphere"}
         paths = [str(p).strip() for p in (files or []) if str(p).strip()]
@@ -521,7 +569,7 @@ class Conversation:
 
         msg = await self.deliver(
             from_sys, to_sys, (message or "").strip(), delivery, depth=depth,
-            caller_session=caller_session, files=attachments,
+            caller_session=caller_session, files=attachments, base_url=base_url,
         )
         if msg["state"] == "failed":
             return {

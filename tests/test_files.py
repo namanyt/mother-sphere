@@ -12,6 +12,7 @@ from tests.helpers import call_json, mcp_session, register
 async def test_ask_agent_files_attachment(env):
     await register(env, "mainframe", "mainframe")
     await register(env, "omnibook", "omnibook")
+    env["core"].conv.public_url = "http://switchboard.test:5090"
     payload = b"hello attachment\n"
     env["mocks"]["mainframe"]["state"].fs_files["/tmp/report.txt"] = payload
 
@@ -26,13 +27,20 @@ async def test_ask_agent_files_attachment(env):
         assert res["files"][0]["mime"] == "text/plain"
         assert res["files"][0]["size"] == len(payload)
         fid = res["files"][0]["id"]
+        assert res["files"][0]["url"].endswith("/api/files/" + fid)
 
-    # The target OpenCode line received the message as a prompt with a native file attachment.
+    # The target OpenCode line received the message as a prompt with a native file attachment
+    # AND a download-URL manifest in the text (fallback for models that can't read attachments).
     omni = env["mocks"]["omnibook"]["state"]
     msgs = [m for sess in omni.sessions.values() for m in sess["messages"] if m.get("id") == mid]
     assert msgs and msgs[0]["type"] == "user"
     assert msgs[0]["files"][0]["name"] == "report.txt"
     assert msgs[0]["files"][0]["uri"] == "data:text/plain;base64," + base64.b64encode(payload).decode()
+    text = msgs[0]["text"]
+    assert text.startswith("[line@mainframe → you]\nhere is the report")
+    assert "[mother-sphere] Attachments (1)" in text
+    assert f"- report.txt (text/plain, {len(payload)} bytes): http://switchboard.test:5090/api/files/{fid}" in text
+    assert "If your model can't read an attachment natively, download it from its URL." in text
 
     async with httpx.AsyncClient(base_url=env["base"]) as hc:
         d = (await hc.get(f"/api/message/{mid}")).json()
@@ -89,6 +97,7 @@ async def test_attach_file_to_sync_reply(env):
 async def test_async_reply_files_notification_and_inbox(env):
     await register(env, "mainframe", "mainframe")
     await register(env, "omnibook", "omnibook")
+    env["core"].conv.public_url = "http://switchboard.test:5090"
     core = env["core"]
     mf = env["mocks"]["mainframe"]["state"]
     om = env["mocks"]["omnibook"]["state"]
@@ -127,6 +136,12 @@ async def test_async_reply_files_notification_and_inbox(env):
         assert notes and notes[-1].get("files")
         assert notes[-1]["files"][0]["name"] == "out.png"
         assert notes[-1]["files"][0]["uri"] == "data:image/png;base64," + base64.b64encode(b"PNGDATA").decode()
+        note_text = notes[-1].get("text") or ""
+        assert "[mother-sphere] Attachments (1)" in note_text
+        assert (
+            f"- out.png (image/png, 7 bytes): http://switchboard.test:5090/api/files/{att['file']['id']}"
+            in note_text
+        )
 
         inbox = await call_json(s, "agent_inbox")
         item = next(i for i in inbox["inbox"] if i["message_id"] == mid)
@@ -136,6 +151,19 @@ async def test_async_reply_files_notification_and_inbox(env):
         thread = await call_json(s, "agent_thread", system="omnibook")
         row = next(m for m in thread["messages"] if m["state"] == "answered" and m["reply_files"])
         assert row["reply_files"][0]["name"] == "out.png"
+
+
+async def test_attachment_manifest_url_precedence(env):
+    conv = env["core"].conv
+    meta = [{"id": "file_abc", "name": "a b.txt", "mime": "text/plain", "size": 1234}]
+    conv.public_url = ""
+    conv._last_base_url = "http://last.test:5090"
+    block = conv._attachment_block(meta, "http://req.test:5090")
+    assert "[mother-sphere] Attachments (1)" in block
+    assert "- a b.txt (text/plain, 1,234 bytes): http://req.test:5090/api/files/file_abc" in block
+    assert "http://last.test:5090/api/files/file_abc" in conv._attachment_block(meta)
+    conv.public_url = "http://public.test:5090"
+    assert "http://public.test:5090/api/files/file_abc" in conv._attachment_block(meta, "http://req.test:5090")
 
 
 async def test_bridge_adapter_and_outcome_files():

@@ -528,6 +528,16 @@ Dockerfile  docker-compose.yml
   `ask_agent`/`agent_thread`/`agent_inbox`, async notifications (native attachments for OpenCode
   callers) and the dashboard message modal; Python + Rust bridges implement download/upload;
   `MOTHER_SPHERE_MAX_FILE_BYTES` caps attachment size (default 20 MB). Tests: 43.
+- **M5.20 - attachment download manifest** ✅ - fixed files being unreadable on first delivery when
+  the target's model can't read native attachments (live case: a PDF sent to an OpenCode line on
+  `opencode-go/deepseek-v4.1-flash` arrived as a native file part the model rejected with "Cannot
+  read ... this model does not support pdf input", and the message text had no URL, so the sender
+  had to re-send the blob URL by hand). Every delivered message and late-reply notification that
+  carries files now ends with an `[mother-sphere] Attachments (n)` text manifest — name, mime, size
+  and a `GET <switchboard>/api/files/<id>` URL per file — so any receiver can download it with its
+  own shell tools. Base URL: `MOTHER_SPHERE_PUBLIC_URL` (new env/settings field) or the host of the
+  sender's MCP request; the last request base is kept for notifications. SKILL + docs updated.
+  Tests: 44 (manifest in delivered prompt text, notification text, URL precedence).
 - **Backlog**: named threads, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 

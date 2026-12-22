@@ -256,6 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_depth=settings.max_depth, burst_window_s=settings.burst_window_s,
         burst_limit=settings.burst_limit, settle_timeout_s=settings.settle_timeout_s,
         notify_async=settings.notify_async, max_file_bytes=settings.max_file_bytes,
+        public_url=settings.public_url,
     )
     core = Core(settings=settings, store=store, hub=hub, registry=registry, conv=conv)
     dispatcher = MCPDispatcher(core, host=settings.host)

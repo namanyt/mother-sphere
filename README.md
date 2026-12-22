@@ -32,7 +32,7 @@ fault, a KPI strip, collapsible line cards, a clickable activity feed and 24 h c
 | **Harness-agnostic** | Native **OpenCode** lines (direct HTTP API) and **bridge** lines for Codex CLI, Antigravity CLI or any command that takes a prompt and prints a reply. Same directory, same tools, same telemetry for all of them. |
 | **Telephone-exchange metaphor** | Directory & registry · circuits (threads) · call setup & delivery · reply correlation · fault handling · flow control · CDRs & alarms. |
 | **Interface** | Per-line MCP servers (`/mcp/<system-id>`, 10 tools) + REST API + SSE stream + one self-contained dashboard. |
-| **Files** | Attachments on messages and replies: `ask_agent(files=[local paths])`, `attach_file(path)` / `[[attach: /path]]` on replies; stored on the switchboard, delivered natively to OpenCode or as local paths to bridge lines. |
+| **Files** | Attachments on messages and replies: `ask_agent(files=[local paths])`, `attach_file(path)` / `[[attach: /path]]` on replies; stored on the switchboard, delivered natively to OpenCode or as local paths to bridge lines — and the delivered text always ends with an `[mother-sphere] Attachments` manifest (name, type, size, download URL) so models that can't read an attachment natively can fetch it. |
 | **Dashboard** | A navigable **3D canvas viewport**: lines on a true circle → drag to orbit, right-drag to pan, scroll to zoom, double-click to reset; every KPI and row opens a detail modal. |
 | **Footprint** | One Python process (FastAPI + uvicorn) + one SQLite file. The native bridge is a 238 KB zero-dependency binary (0.93 MB private memory idle). |
 | **Live fleet** | 4 machines, 6 lines, 1 switchboard — in daily use (see [how I use it](#how-i-use-it--a-real-deployment)). |

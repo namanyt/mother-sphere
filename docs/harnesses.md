@@ -100,7 +100,7 @@ Default `retries=2`, backoff `0.4 s · (attempt + 1)`. `info`, `list_models`, `d
 | --- | --- |
 | Health / identity | `GET /api/info` |
 | Create a session | `POST /api/session` `{title, metadata, model?}` → `data.id` |
-| Deliver a message | `POST /api/session/{id}/synthetic` `{id, text, description, metadata, delivery, resume:true}` (or `/prompt` `{id, text, files, metadata, delivery, resume:true}` when attachments are present) |
+| Deliver a message | `POST /api/session/{id}/synthetic` `{id, text, description, metadata, delivery, resume:true}` (or `/prompt` `{id, text, files, metadata, delivery, resume:true}` when attachments are present — the text also carries the `[mother-sphere] Attachments …` download manifest, because OpenCode file parts reach the model only when its model supports that input type) |
 | Read a file on the line | `GET /api/fs/read/{path}` (used to fetch `ask_agent(files=[...])` / `attach_file` attachments) |
 | Wait for idle | `POST /api/experimental/session/{id}/wait` (204; client timeout → `wait()` returns `False`) |
 | Read messages | `GET /api/session/{id}/message?order=desc&limit=N` |
@@ -195,9 +195,10 @@ markers in the reply.
 
 **Attachments on bridge lines.** Incoming work items carry `files: [{id, name, mime, size}]`; the
 bridge downloads each from `GET /api/files/{id}` into `<state_dir>/files/<message_id>/<name>` and
-appends the local paths to the prompt text. For replies, the bridge strips
-`[[attach: /path/on/the/machine]]` markers, uploads each file with `POST /api/files`, and includes
-the returned ids in the turn outcome (`files`). Both the Python and Rust bridges implement this.
+appends the local paths to the prompt text (the work item's text already includes the switchboard
+download manifest). For replies, the bridge strips `[[attach: /path/on/the/machine]]` markers,
+uploads each file with `POST /api/files`, and includes the returned ids in the turn outcome
+(`files`). Both the Python and Rust bridges implement this.
 
 ---
 

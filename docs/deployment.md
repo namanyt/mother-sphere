@@ -72,6 +72,7 @@ Defaults: DB `data/mother-sphere.db`, seed `config/lines.json` (ignored when mis
 | `MOTHER_SPHERE_SKILL_PATH` | `skills/sphere/SKILL.md` | file served at `/skill/SKILL.md` |
 | `MOTHER_SPHERE_TIMEZONE` | unset | IANA timezone (e.g. `Asia/Kolkata`) for dashboard timestamps and day/hour stats; unset = browser local time for display, UTC for stats |
 | `MOTHER_SPHERE_MAX_FILE_BYTES` | `20971520` (20 MB) | per-attachment size limit for `ask_agent(files=…)` / `POST /api/files` |
+| `MOTHER_SPHERE_PUBLIC_URL` | unset | public base URL used for attachment download links in delivered message text / notifications (e.g. `http://100.125.64.7:5090`); unset = host the sender's MCP request used |
 
 Other tunables (`max_depth`, `burst_limit`, `burst_window_s`, `settle_timeout_s`,
 `default_timeout_s`, `max_timeout_s`, `http_timeout`, `notify_async`) are `Settings` dataclass

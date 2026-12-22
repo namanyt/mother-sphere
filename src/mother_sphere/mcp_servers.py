@@ -151,10 +151,11 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             "Send a message to the agent on another system (ask a question, request work/research, or keep "
             "a conversation going). By default blocks and returns their reply text. Pass files=[local paths] "
             "to attach files from your machine; the target receives them as attachments (OpenCode) or saved "
-            "local paths (bridge). wait=false returns right after delivery — the reply lands later as a "
-            "notification (or in agent_inbox). delivery='steer' reaches them before their next step even "
-            "mid-work; 'queue' waits until their current turn finishes. If a wait times out the peer is still "
-            "working: you'll be notified when the reply arrives (don't resend)."
+            "local paths (bridge), plus a download-URL list in the message text. wait=false returns right "
+            "after delivery — the reply lands later as a notification (or in agent_inbox). delivery='steer' "
+            "reaches them before their next step even mid-work; 'queue' waits until their current turn "
+            "finishes. If a wait times out the peer is still working: you'll be notified when the reply "
+            "arrives (don't resend)."
         )
     )
     async def ask_agent(
@@ -163,12 +164,12 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
     ) -> str:
         try:
             _gate(core, system_id)
+            base = _base_url(ctx)
             res = await core.conv.ask(
                 system_id, (system or "").strip().lower(), message,
                 wait=wait, timeout_s=timeout_s, delivery=delivery,
-                caller_session=_caller_session(ctx), files=files,
+                caller_session=_caller_session(ctx), files=files, base_url=base,
             )
-            base = _base_url(ctx)
             for key in ("files", "reply_files"):
                 if res.get(key):
                     res[key] = _with_file_urls(res[key], base)

@@ -113,6 +113,25 @@ No arguments. Returns the other registered lines (never yourself):
 The caller's origin session is read from the MCP request `_meta["ai.opencode/sessionID"]` (sent
 by OpenCode automatically) and used for late-reply pings and delegation-depth tracking.
 
+**Attachment delivery.** Files go to OpenCode targets natively (`/prompt` with `data:` URI files)
+and to bridge targets as downloaded local paths — and **the delivered message text always ends
+with a download manifest**, so a receiver whose model can't read a native attachment (e.g. a PDF
+on a text-only model) can still fetch it with its shell tools:
+
+```text
+[line@omnibook → you]
+… message text …
+
+[mother-sphere] Attachments (1) — stored on the switchboard; download with GET:
+- Nitya Naman.pdf (application/pdf, 90,404 bytes): http://<switchboard>:5090/api/files/file_8ec40342125e4316
+If your model can't read an attachment natively, download it from its URL.
+```
+
+The URL host comes from `MOTHER_SPHERE_PUBLIC_URL` when configured, otherwise from the MCP request
+the sender used. Late-reply notifications that carry `attach_file` reply files end with the same
+manifest. Bridge lines get the manifest in the message text and the bridge additionally appends
+its downloaded local paths.
+
 Result shapes (`state` tells you exactly what happened):
 
 ```json

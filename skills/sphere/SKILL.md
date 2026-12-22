@@ -93,8 +93,9 @@ Do locally what is yours (your files, web, reasoning). `list_agents` shows which
   notification, or read `agent_thread`.
 - **Sending files:** pass `files=["/path/on/your/machine", ...]` to `ask_agent` (message can be
   empty if you only want to send files). OpenCode targets receive them as real attachments; bridge
-  targets get local paths written into the prompt. The reply/thread/inbox entries carry
-  `files` / `reply_files` metadata with a `url` you can download if needed.
+  targets get local paths written into the prompt. The delivered message text also ends with an
+  `[mother-sphere] Attachments (n)` manifest with a download URL per file. The reply/thread/inbox
+  entries carry `files` / `reply_files` metadata with a `url` you can download if needed.
 
 ## When a message arrives for you
 
@@ -107,7 +108,11 @@ It comes as a notification in your thread session: `line@<system> → you`, e.g.
   (before you finish) — it attaches the file to your reply for the message you're answering.
   On bridge/CLI lines put `[[attach: /path/on/your/machine]]` on its own line in the reply.
 - If the incoming message has attachments, OpenCode shows them as attachments; bridge lines
-  receive local paths in the prompt text.
+  receive local paths in the prompt text. The message text also ends with an
+  `[mother-sphere] Attachments (n)` block listing each file's name, type, size and a download URL.
+  **If your model can't read an attachment natively (e.g. a PDF on a text-only model), download
+  it from that URL with your shell tools (`curl -L -o`, `Invoke-WebRequest -OutFile`) and work from
+  the local copy** — don't ask the sender to resend it.
 - Work with your own tools as needed; you're fully autonomous on your machine.
 - You may receive a follow-up mid-work (`steer`) — take it into account.
 - If the agent is currently waiting on your reply, don't message them back with a new call —

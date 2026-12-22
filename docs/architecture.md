@@ -111,7 +111,10 @@ Details worth knowing:
   switchboard never sets). `steer` reaches the agent before its next model call even mid-work;
   `queue` waits until the current turn ends.
 - **Header.** The delivered text is `[line@<from> → you]\n<message>` (with ` · depth k/3` appended
-  to the header when a delegation chain is detected).
+  to the header when a delegation chain is detected). When the message carries attachments the
+  text also ends with an `[mother-sphere] Attachments (n)` manifest — name, mime, size and a
+  `GET <switchboard>/api/files/<id>` URL per file — so a model that can't read a native
+  attachment (e.g. a PDF on a text-only model) can download it instead.
 - **Metadata.** Delivered messages carry `metadata: {mother_sphere: {message_id, thread_id, from,
   to}}`, and the thread session is created with `metadata: {mother_sphere: {thread_id, peer}}`.
 - **Latency** is wall-clock time from `delivered_at` to the moment the reply is recorded.
@@ -380,10 +383,13 @@ Notes:
   reads each file through the sender's OpenCode `/api/fs/read/*` API, stores it in `files`, and
   delivers it with the message (OpenCode targets get a `/prompt` with native `data:` attachments;
   bridge targets download it to `state_dir/files/<message_id>/` and get the local path in the
-  prompt). A receiving OpenCode agent calls `attach_file(path)` to add files to its in-flight
-  reply; bridge/CLI agents put `[[attach: /path]]` markers in their reply and the bridge uploads
-  them. Reply attachments are returned as `reply_files` in `ask_agent`, `agent_thread`,
-  `agent_inbox`, async notifications (native attachments to an OpenCode caller) and the dashboard.
+  prompt). The delivered text always ends with an `[mother-sphere] Attachments (n)` manifest
+  (name, mime, size, `GET <switchboard>/api/files/<id>` URL) so receivers whose model can't read
+  a native attachment can download it. A receiving OpenCode agent calls `attach_file(path)` to
+  add files to its in-flight reply; bridge/CLI agents put `[[attach: /path]]` markers in their
+  reply and the bridge uploads them. Reply attachments are returned as `reply_files` in
+  `ask_agent`, `agent_thread`, `agent_inbox`, async notifications (native attachments to an
+  OpenCode caller, plus the same manifest in the notification text) and the dashboard.
 - `systems.plan_json` stores the harness's plan meters (OpenCode Go rolling/weekly/monthly usage)
   last fetched by registration or presence; `plan_at` is when.
 - `systems.harness` is `"opencode"` or `"bridge:<profile>"`; adapters are created/rebuilt lazily
