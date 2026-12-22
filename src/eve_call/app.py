@@ -351,6 +351,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         registry.unregister(sid)
         return {"ok": True, "system": sid, "message": "removed from the switchboard"}
 
+    @app.get("/api/message/{message_id}")
+    async def api_message(message_id: str):
+        """Full CDR row (untruncated text/reply) for the activity detail modal."""
+        m = store.get_message(message_id.strip())
+        if m is None:
+            return JSONResponse(
+                {"ok": False, "error": "not_found", "detail": f"no message '{message_id}'"}, status_code=404,
+            )
+        return {
+            "ok": True,
+            "message": {
+                "id": m["id"], "thread_id": m["thread_id"], "from": m["from_sys"], "to": m["to_sys"],
+                "text": m.get("text") or "", "reply": m.get("reply_text") or "",
+                "delivery": m.get("delivery"), "state": m["state"], "depth": m.get("depth") or 0,
+                "created_at": m["created_at"], "delivered_at": m.get("delivered_at"),
+                "answered_at": m.get("answered_at"), "latency_ms": m.get("latency_ms"),
+                "delivery_ms": m.get("delivery_ms"), "async_reply": bool(m.get("async_reply")),
+                "notified": bool(m.get("notified")),
+                "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
+                "reasoning_tokens": m.get("reasoning_tokens"),
+                "cache_read": m.get("cache_read_tokens"), "cache_write": m.get("cache_write_tokens"),
+                "cost_usd": m.get("cost_usd"), "model": m.get("model"),
+                "error_code": m.get("error_code"), "error_text": m.get("error_text"),
+            },
+        }
+
     @app.get("/api/events")
     async def api_events(request: Request):
         async def gen():

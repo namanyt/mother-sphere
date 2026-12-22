@@ -132,7 +132,7 @@
     if (ev.type === "message.sent") {
       const key = "m:" + ev.message_id;
       if (feed.byKey.has(key)) return;
-      const row = { key, kind: "msg", t, from: ev.from_sys, to: ev.to_sys, status: "pending",
+      const row = { key, mid: ev.message_id, kind: "msg", t, from: ev.from_sys, to: ev.to_sys, status: "pending",
                     preview: ev.preview || "", reply: "", latency: null, delayed: false, error: null };
       feed.rows.unshift(row);
       feed.byKey.set(key, row);
@@ -142,7 +142,7 @@
       const key = "m:" + ev.message_id;
       let row = feed.byKey.get(key);
       if (!row) {
-        row = { key, kind: "msg", t, from: ev.from_sys, to: ev.to_sys, status: "answered",
+        row = { key, mid: ev.message_id, kind: "msg", t, from: ev.from_sys, to: ev.to_sys, status: "answered",
                 preview: "", reply: "", latency: null, delayed: false, error: null };
         feed.rows.unshift(row);
         feed.byKey.set(key, row);
@@ -158,7 +158,7 @@
       const key = "m:" + ev.message_id;
       let row = feed.byKey.get(key);
       if (!row) {
-        row = { key, kind: "msg", t, from: ev.from_sys, to: ev.to_sys, status: "pending",
+        row = { key, mid: ev.message_id, kind: "msg", t, from: ev.from_sys, to: ev.to_sys, status: "pending",
                 preview: "", reply: "", latency: null, delayed: false, error: null };
         feed.rows.unshift(row);
         feed.byKey.set(key, row);
@@ -192,7 +192,7 @@
         case "awaiting": glyph = "…"; body = "still waiting — " + r.preview; break;
         default: glyph = "·"; body = r.preview || "";
       }
-      return `<div class="feed-row msg ${r.status}">
+      return `<div class="feed-row msg ${r.status}" data-mid="${esc(r.mid || "")}" data-tip="Click to view the full message">
         <span class="feed-time">${esc(r.t)}</span>
         <div class="feed-main">
           <div class="feed-top"><span class="route">${esc(r.from)} <span class="arrow">→</span> ${esc(r.to)}</span><span class="feed-meta"><span class="glyph">${glyph}</span>${meta ? " " + esc(meta) : ""}</span></div>
@@ -286,7 +286,7 @@
       const mid = idx > 0 ? key.slice(idx + 1) : key;
       const tok = (m.tokens_in || 0) + (m.tokens_out || 0);
       const tip = `${key} — ${m.calls} replies · ${m.tokens_in || 0} in / ${m.tokens_out || 0} out tokens · ${fmtCost(m.cost_usd)}`;
-      return `<span class="mu-chip" data-tip="${esc(tip)}"><b>${esc(mid)}</b><span class="mu-n">${m.calls}×</span></span>`;
+      return `<span class="mu-chip" data-model="${esc(key)}" data-tip="${esc(tip)} · click for details"><b>${esc(mid)}</b><span class="mu-n">${m.calls}×</span></span>`;
     }).join("");
   }
 
@@ -399,6 +399,7 @@
         <h3 class="line-name"><span class="line-label">${esc(s.label || s.id)}</span>${open ? `<span class="line-id">${esc(s.id)}</span>` : ""}</h3>
         <span class="line-harness${h.bridge ? " bridge" : ""}" data-tip="${esc(h.title)}">${esc(h.label)}</span>
         <span class="line-lat">${s.online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</span>
+        <button type="button" class="line-info" data-line-info="${esc(s.id)}" data-tip="Full details" aria-label="Full details">i</button>
         <span class="line-chev" aria-hidden="true">▾</span>
       </div>`;
     let body;
@@ -520,16 +521,241 @@
     } catch (err) { /* ignore */ }
   }
 
+  // ---------------- detail modals (activity message / line / model / statistics) ----------------
+  function openDetail(title, html) {
+    $("detail-title").textContent = title;
+    const body = $("detail-body");
+    body.innerHTML = html;
+    body.scrollTop = 0;
+    $("detail").hidden = false;
+    hideTip();
+  }
+
+  function closeDetail() {
+    $("detail").hidden = true;
+    $("detail-body").innerHTML = "";
+  }
+
+  const dmKv = (label, value, mono) => `<div><dt>${esc(label)}</dt><dd${mono ? ' class="mono"' : ""}>${value}</dd></div>`;
+  const fmtTs = (t) => (t ? String(t).replace("T", " ").slice(0, 19) + " UTC" : "—");
+  const dmChip = (st) => {
+    const cls = st === "answered" ? "ok" : st === "failed" ? "bad" : (st === "awaiting" || st === "delivered" || st === "created") ? "warn" : "";
+    const label = st === "awaiting" ? "awaiting reply" : st === "delivered" ? "delivered" : st === "created" ? "pending" : st;
+    return `<span class="dm-chip ${cls}">${esc(label || "?")}</span>`;
+  };
+  const dmMsgRow = (m) => `<div class="dm-row" data-mid="${esc(m.id)}">
+      <span class="dm-t">${esc((m.created_at || "").slice(11, 19))}</span>
+      <span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span>
+      <span class="dm-x">${esc((m.state || "").replace("delivered", "sent"))} · ${esc(cut(m.reply || m.text || "", 90))}</span>
+    </div>`;
+
+  function renderMessageHtml(m) {
+    const tok = (x) => (x == null ? "—" : String(x));
+    let html = `<div class="dm-top">${dmChip(m.state)}<span class="dm-chip">${esc(m.delivery || "steer")}</span>${m.depth ? `<span class="dm-chip">depth ${m.depth}</span>` : ""}${m.async_reply ? `<span class="dm-chip info">async reply</span>` : ""}${m.model ? `<span class="dm-chip info">${esc(m.model)}</span>` : ""}</div>`;
+    html += `<div class="dm-sec">Details</div><dl class="dm-grid">
+      ${dmKv("Message ID", esc(m.id), true)}
+      ${dmKv("Thread", esc(m.thread_id), true)}
+      ${dmKv("From", esc(m.from))}
+      ${dmKv("To", esc(m.to))}
+      ${dmKv("Created", fmtTs(m.created_at))}
+      ${dmKv("Delivered", fmtTs(m.delivered_at))}
+      ${dmKv("Answered", fmtTs(m.answered_at))}
+      ${dmKv("Reply latency", m.latency_ms != null ? fmtLat(m.latency_ms) : "—")}
+      ${dmKv("Delivery time (PDD)", m.delivery_ms != null ? fmtLat(m.delivery_ms) : "—")}
+      ${dmKv("Tokens in / out", `${tok(m.tokens_in)} / ${tok(m.tokens_out)}`)}
+      ${dmKv("Reasoning / cache read", `${tok(m.reasoning_tokens)} / ${tok(m.cache_read)}`)}
+      ${dmKv("Cost", fmtCost(m.cost_usd))}
+      ${m.error_code ? dmKv("Error", `${esc(m.error_code)}${m.error_text ? " — " + esc(m.error_text) : ""}`) : ""}
+    </dl>`;
+    html += `<div class="dm-sec">Sent message</div><div class="dm-text">${esc(m.text || "(empty)")}</div>`;
+    if (m.reply) {
+      html += `<div class="dm-sec">Reply</div><div class="dm-text">${esc(m.reply)}</div>`;
+    } else {
+      const why = m.state === "awaiting" ? "No reply yet — the line may still be working."
+        : m.state === "failed" ? "No reply — the call failed." : m.state === "answered" ? "(empty reply)" : "Not answered yet.";
+      html += `<div class="dm-sec">Reply</div><div class="dm-note">${esc(why)}</div>`;
+    }
+    return html;
+  }
+
+  async function openMessageModal(mid) {
+    if (!mid) return;
+    openDetail("Message " + mid, `<div class="dm-note">Loading…</div>`);
+    let d = null;
+    try {
+      const r = await fetch(`/api/message/${encodeURIComponent(mid)}`, { cache: "no-store" });
+      d = await r.json();
+    } catch (e) {
+      openDetail("Message " + mid, `<div class="dm-note">Could not load the message (${esc(String(e))}).</div>`);
+      return;
+    }
+    if (!d || !d.ok) {
+      openDetail("Message " + mid, `<div class="dm-note">${esc((d && (d.detail || d.error)) || "Message not found.")}</div>`);
+      return;
+    }
+    const m = d.message;
+    openDetail(`${m.from} → ${m.to}`, renderMessageHtml(m));
+  }
+
+  function openLineModal(sid) {
+    const s = (state.systems || []).find((x) => x.id === sid);
+    if (!s) return;
+    const u = ((state.stats || {}).by_system || {})[sid] || null;
+    const h = harnessInfo(s);
+    const outN = u ? (u.answered_out || 0) + (u.failed_out || 0) : 0;
+    const okPct = outN ? Math.round(((u.answered_out || 0) / outN) * 100) + "%" : "—";
+    const tokIn = u ? u.tokens_in || 0 : 0;
+    const tokOut = u ? u.tokens_out || 0 : 0;
+    let html = `<div class="dm-top"><span class="dm-chip${s.online ? " ok" : " bad"}">${s.online ? "online" : "offline"}</span><span class="dm-chip${h.bridge ? " info" : ""}">${esc(h.label)}</span><span class="dm-chip">${esc(s.id)}</span>${s.latency_ms != null ? `<span class="dm-chip">${s.latency_ms} ms</span>` : ""}</div>`;
+    html += `<div class="dm-sec">Introduction</div><div class="dm-text">${esc(s.introduction || "(no introduction)")}</div>`;
+    if (s.status) html += `<div class="dm-sec">Status line</div><div class="dm-text">${esc(s.status)}</div>`;
+    html += `<div class="dm-sec">Traffic</div><dl class="dm-grid">
+      ${dmKv("Sent", u ? u.sent : "—")}
+      ${dmKv("Received", u ? u.received : "—")}
+      ${dmKv("Answered out", `${okPct}${outN ? ` (${u.answered_out || 0}/${outN})` : ""}`)}
+      ${dmKv("Failed out", u ? u.failed_out || 0 : "—")}
+      ${dmKv("Avg reply", u && u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—")}
+      ${dmKv("Tokens", `${fmtTokens(tokIn + tokOut)} (${fmtTokens(tokIn)} in / ${fmtTokens(tokOut)} out)`)}
+      ${dmKv("Spend", fmtCost(u && u.cost_usd))}
+    </dl>`;
+    html += `<div class="dm-sec">Model</div><div class="model-row"><span class="model-k">Current</span><button type="button" class="model-btn" data-system="${esc(s.id)}" data-tip="Choose a model — current: ${esc(modelLabel(s))}">${esc(modelLabel(s))}</button></div>`;
+    const g = s.plan && s.plan.go;
+    if (g) {
+      const row = (tag, label, mm) => {
+        if (!mm) return "";
+        const pctVal = mm.percent != null ? Math.round(Number(mm.percent)) + "%" : "—";
+        let reset = "—";
+        if (mm.resetsAt) { try { reset = new Date(mm.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) {} }
+        return `<tr><td>${tag} · ${label}</td><td>${pctVal}${mm.limited ? " (limited)" : ""}</td><td>resets ${esc(reset)}</td></tr>`;
+      };
+      html += `<div class="dm-sec">OpenCode Go plan</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Window</th><th>Used</th><th>Reset</th></tr></thead><tbody>${row("R", "rolling", g.rolling)}${row("W", "weekly", g.weekly)}${row("M", "monthly", g.monthly)}</tbody></table></div>`;
+    }
+    html += `<div class="dm-sec">Registry</div><dl class="dm-grid">
+      ${dmKv("Registered", fmtTs(s.registered_at))}
+      ${dmKv("Last seen", fmtTs(s.last_seen_at))}
+      ${dmKv("Version", esc(s.oc_version || "—"))}
+      ${dmKv("Label", esc(s.label || s.id))}
+    </dl>`;
+    if ((s.tags || []).length) html += `<div class="dm-sec">Tags</div><div class="tags">${s.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>`;
+    const rec = (state.recent || []).filter((m) => m.from === s.id || m.to === s.id).slice(0, 8);
+    if (rec.length) html += `<div class="dm-sec">Recent messages</div><div class="dm-rows">${rec.map(dmMsgRow).join("")}</div>`;
+    openDetail(s.label || s.id, html);
+  }
+
+  function openModelModal(key) {
+    const st = state.stats || {};
+    const m = (st.by_model || {})[key];
+    if (!m) return;
+    const idx = key.indexOf("/");
+    const prov = idx > 0 ? key.slice(0, idx) : "";
+    const mid = idx > 0 ? key.slice(idx + 1) : key;
+    const tokIn = m.tokens_in || 0;
+    const tokOut = m.tokens_out || 0;
+    const total = st.answered || 0;
+    const share = total ? Math.round(((m.calls || 0) / total) * 100) + "%" : "—";
+    const avgTok = m.calls ? Math.round((tokIn + tokOut) / m.calls) : 0;
+    let html = `<div class="dm-top"><span class="dm-chip info">${esc(key)}</span>${prov ? `<span class="dm-chip">${esc(prov)}</span>` : ""}</div>`;
+    html += `<div class="dm-sec">Usage</div><dl class="dm-grid">
+      ${dmKv("Model ref", esc(key), true)}
+      ${dmKv("Replies", m.calls || 0)}
+      ${dmKv("Share of answered", share)}
+      ${dmKv("Tokens in", fmtTokens(tokIn))}
+      ${dmKv("Tokens out", fmtTokens(tokOut))}
+      ${dmKv("Tokens total", fmtTokens(tokIn + tokOut))}
+      ${dmKv("Avg tokens / reply", fmtTokens(avgTok))}
+      ${dmKv("Spend", fmtCost(m.cost_usd))}
+    </dl>`;
+    const rec = (state.recent || []).filter((x) => x.model === key).slice(0, 10);
+    if (rec.length) html += `<div class="dm-sec">Recent replies on this model</div><div class="dm-rows">${rec.map(dmMsgRow).join("")}</div>`;
+    openDetail("Model · " + mid, html);
+  }
+
+  function openStatsModal() {
+    const st = state.stats || {};
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "—");
+    let html = `<div class="dm-sec">Calls</div><dl class="dm-grid">
+      ${dmKv("Messages total", st.messages_total ?? "—")}
+      ${dmKv("Today (UTC)", st.messages_today ?? "—")}
+      ${dmKv("Threads", st.threads ?? "—")}
+      ${dmKv("Answered", st.answered ?? "—")}
+      ${dmKv("Failed", st.failed ?? "—")}
+      ${dmKv("Awaiting reply", st.awaiting ?? "—")}
+      ${dmKv("In flight", st.in_flight ?? "—")}
+      ${dmKv("ASR", st.asr != null ? Math.round(st.asr * 100) + "%" : "—")}
+    </dl>`;
+    html += `<div class="dm-sec">Latency</div><dl class="dm-grid">
+      ${dmKv("Avg reply (ACD)", st.avg_latency_ms != null ? fmtLat(st.avg_latency_ms) : "—")}
+      ${dmKv("P50", st.p50_latency_ms != null ? fmtLat(st.p50_latency_ms) : "—")}
+      ${dmKv("P95", st.p95_latency_ms != null ? fmtLat(st.p95_latency_ms) : "—")}
+      ${dmKv("Max", st.max_latency_ms != null ? fmtLat(st.max_latency_ms) : "—")}
+      ${dmKv("Avg delivery (PDD)", st.avg_delivery_ms != null ? fmtLat(st.avg_delivery_ms) : "—")}
+      ${dmKv("Waiting time", `${Number(st.minutes_of_use || 0).toFixed(1)} min`)}
+    </dl>`;
+    html += `<div class="dm-sec">Tokens &amp; spend</div><dl class="dm-grid">
+      ${dmKv("Total tokens", fmtTokens(st.total_tokens || 0))}
+      ${dmKv("Input", (st.total_input_tokens || 0).toLocaleString())}
+      ${dmKv("Output", (st.total_output_tokens || 0).toLocaleString())}
+      ${dmKv("Reasoning", (st.total_reasoning_tokens || 0).toLocaleString())}
+      ${dmKv("Cache read", (st.total_cache_read_tokens || 0).toLocaleString())}
+      ${dmKv("Cache write", (st.total_cache_write_tokens || 0).toLocaleString())}
+      ${dmKv("Spend", fmtCost(st.total_cost_usd))}
+    </dl>`;
+    const live = new Set((state.systems || []).map((s) => s.id));
+    const routes = Object.values(st.by_route || {})
+      .filter((r) => { const p = String(r.route || "").split(" ⇄ "); return p.length === 2 && live.has(p[0]) && live.has(p[1]); })
+      .sort((a, b) => (b.calls || 0) - (a.calls || 0));
+    if (routes.length) {
+      html += `<div class="dm-sec">Routes</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Route</th><th>Calls</th><th>Answered</th><th>Failed</th><th>ASR</th><th>Avg reply</th></tr></thead><tbody>${
+        routes.map((r) => `<tr><td>${esc(r.route)}</td><td>${r.calls}</td><td>${r.answered}</td><td>${r.failed || 0}</td><td>${pct(r.answered || 0, r.calls || 0)}</td><td>${r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</td></tr>`).join("")
+      }</tbody></table></div>`;
+    }
+    const sys = Object.entries(st.by_system || {}).sort((a, b) => ((b[1].sent + b[1].received) || 0) - ((a[1].sent + a[1].received) || 0));
+    if (sys.length) {
+      html += `<div class="dm-sec">Lines</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Line</th><th>Sent</th><th>Recv</th><th>Ans out</th><th>Avg reply</th><th>Tokens</th><th>Spend</th></tr></thead><tbody>${
+        sys.map(([id, u]) => {
+          const outN = (u.answered_out || 0) + (u.failed_out || 0);
+          return `<tr><td>${esc(id)}</td><td>${u.sent || 0}</td><td>${u.received || 0}</td><td>${outN ? Math.round(((u.answered_out || 0) / outN) * 100) + "%" : "—"}</td><td>${u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—"}</td><td>${fmtTokens((u.tokens_in || 0) + (u.tokens_out || 0))}</td><td>${fmtCost(u.cost_usd)}</td></tr>`;
+        }).join("")
+      }</tbody></table></div>`;
+    }
+    const mods = Object.entries(st.by_model || {}).sort((a, b) => (b[1].calls || 0) - (a[1].calls || 0));
+    if (mods.length) {
+      html += `<div class="dm-sec">Models</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Model</th><th>Calls</th><th>Tokens in</th><th>Tokens out</th><th>Spend</th></tr></thead><tbody>${
+        mods.map(([key, m]) => `<tr><td>${esc(key)}</td><td>${m.calls || 0}</td><td>${fmtTokens(m.tokens_in || 0)}</td><td>${fmtTokens(m.tokens_out || 0)}</td><td>${fmtCost(m.cost_usd)}</td></tr>`).join("")
+      }</tbody></table></div>`;
+    }
+    const hourly = st.hourly || [];
+    const total24 = hourly.reduce((a, h) => a + (h.count || 0), 0);
+    const peak = hourly.reduce((a, h) => Math.max(a, h.count || 0), 0);
+    html += `<div class="dm-sec">Traffic (24 h)</div><dl class="dm-grid">${dmKv("Messages", total24)}${dmKv("Peak / hour", peak)}${dmKv("Lines registered", st.systems_registered ?? "—")}${dmKv("Lines online", st.systems_online ?? "—")}</dl>`;
+    openDetail("Statistics", html);
+  }
+
   document.addEventListener("click", (e) => {
     const t = e.target;
-    const tg = t && t.closest ? t.closest("[data-toggle]") : null;
+    if (!t || !t.closest) return;
+    const info = t.closest("[data-line-info]");
+    if (info) { openLineModal(info.dataset.lineInfo); return; }
+    const model = t.closest(".mu-chip[data-model]");
+    if (model) { openModelModal(model.dataset.model); return; }
+    const dmRow = t.closest(".dm-row[data-mid]");
+    if (dmRow) { openMessageModal(dmRow.dataset.mid); return; }
+    const fr = t.closest(".feed-row[data-mid]");
+    if (fr) { if (fr.dataset.mid) openMessageModal(fr.dataset.mid); return; }
+    const kpi = t.closest(".kpi");
+    if (kpi) { openStatsModal(); return; }
+    const life = t.closest("#lifetime div");
+    if (life) { openStatsModal(); return; }
+    if (t.id === "detail") { closeDetail(); return; }
+    if (t.id === "detail-close") { closeDetail(); return; }
+    const tg = t.closest("[data-toggle]");
     if (tg) { toggleLineCard(tg.dataset.toggle); return; }
-    const btn = t && t.closest ? t.closest(".model-btn") : null;
+    const btn = t.closest(".model-btn");
     if (btn) { openPicker(btn.dataset.system); return; }
-    if (t && t.id === "model-picker") { closePicker(); return; }
-    const row = t && t.closest ? t.closest(".pick-row") : null;
+    if (t.id === "model-picker") { closePicker(); return; }
+    const row = t.closest(".pick-row");
     if (row && picker.sid) { chooseModel(picker.sid, row.dataset.ref); return; }
-    if (t && t.id === "picker-close") closePicker();
+    if (t.id === "picker-close") closePicker();
   });
   document.addEventListener("input", (e) => {
     if (e.target && e.target.id === "picker-search") { picker.query = e.target.value; renderPickerList(); }
@@ -540,8 +766,12 @@
       toggleLineCard(e.target.dataset.toggle);
       return;
     }
+    if (e.key === "Escape") {
+      if (!$("model-picker").hidden) { closePicker(); return; }
+      if (!$("detail").hidden) { closeDetail(); return; }
+      return;
+    }
     if ($("model-picker").hidden) return;
-    if (e.key === "Escape") { closePicker(); return; }
     if (e.key === "Enter" && document.activeElement === $("picker-search")) {
       const first = document.querySelector("#picker-list .pick-row");
       if (first) { e.preventDefault(); chooseModel(picker.sid, first.dataset.ref); }
