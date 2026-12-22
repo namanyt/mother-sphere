@@ -19,6 +19,80 @@
     return "$" + (c < 0.01 ? c.toFixed(4) : c.toFixed(2));
   };
 
+  // ---------------- site tooltips (every tooltip is rendered by the page itself) ----------------
+  // Any element with data-tip="..." gets a styled floating tooltip (hover after a short delay,
+  // immediate on keyboard focus) instead of the browser's native title tooltip.
+  const tip = { el: null, timer: null, target: null, pending: null };
+
+  function hideTip() {
+    if (tip.timer) { clearTimeout(tip.timer); tip.timer = null; }
+    tip.pending = null;
+    if (tip.target) {
+      try { tip.target.removeAttribute("aria-describedby"); } catch (e) { /* detached */ }
+      tip.target = null;
+    }
+    if (tip.el) tip.el.hidden = true;
+  }
+
+  function showTip(target) {
+    if (!tip.el) tip.el = $("tip");
+    const text = target.getAttribute("data-tip");
+    if (!text || !tip.el) return;
+    tip.pending = null;
+    tip.target = target;
+    const el = tip.el;
+    el.textContent = text;
+    el.hidden = false;
+    const r = target.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const tw = el.offsetWidth, th = el.offsetHeight;
+    const below = r.top - th - 10 < 6;
+    let x = r.left + r.width / 2 - tw / 2;
+    x = Math.max(6, Math.min(vw - tw - 6, x));
+    let y = below ? r.bottom + 10 : r.top - th - 10;
+    y = Math.max(6, Math.min(vh - th - 6, y));
+    el.classList.toggle("below", below);
+    el.classList.toggle("above", !below);
+    el.style.left = Math.round(x) + "px";
+    el.style.top = Math.round(y) + "px";
+    target.setAttribute("aria-describedby", "tip");
+  }
+
+  function scheduleTip(target, delay) {
+    if (tip.timer) clearTimeout(tip.timer);
+    tip.pending = target;
+    tip.timer = setTimeout(() => {
+      tip.timer = null;
+      if (tip.pending === target) showTip(target);
+    }, delay);
+  }
+
+  const tipTargetOf = (e) => (e.target && e.target.closest ? e.target.closest("[data-tip]") : null);
+
+  document.addEventListener("mouseover", (e) => {
+    const t = tipTargetOf(e);
+    if (!t || t === tip.target || t === tip.pending) return;
+    hideTip();
+    scheduleTip(t, 320);
+  });
+  document.addEventListener("mouseout", (e) => {
+    const t = tipTargetOf(e);
+    if (!t) return;
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    if (t === tip.target || t === tip.pending) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const t = tipTargetOf(e);
+    if (!t) return;
+    if (tip.timer) { clearTimeout(tip.timer); tip.timer = null; }
+    if (t !== tip.target) showTip(t);
+  });
+  document.addEventListener("focusout", () => hideTip());
+  document.addEventListener("mousedown", () => hideTip());
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+  window.addEventListener("scroll", () => hideTip(), true);
+  window.addEventListener("resize", () => hideTip());
+
   // ---------------- clock / uptime ----------------
   function tickClock() {
     $("clock").textContent = new Date().toTimeString().slice(0, 8);
@@ -157,7 +231,7 @@
       const c = h.count || 0;
       const pct = Math.round((c / peak) * 100);
       const when = esc(String(h.hour || "").replace("T", " ")) + ":00";
-      return `<div class="bar${c ? "" : " zero"}" style="height:${Math.max(2, pct)}%" title="${when} — ${c} message${c === 1 ? "" : "s"}"></div>`;
+      return `<div class="bar${c ? "" : " zero"}" style="height:${Math.max(2, pct)}%" data-tip="${when} — ${c} message${c === 1 ? "" : "s"}"></div>`;
     }).join("");
   }
 
@@ -175,7 +249,7 @@
       ? msgs.map((m) => {
           const pct = Math.round((m.latency_ms / max) * 100);
           const tip = `${(m.created_at || "").slice(11, 19)} · ${m.from} → ${m.to} · ${fmtLat(m.latency_ms)}`;
-          return `<div class="bar" style="height:${Math.max(3, pct)}%" title="${esc(tip)}"></div>`;
+          return `<div class="bar" style="height:${Math.max(3, pct)}%" data-tip="${esc(tip)}"></div>`;
         }).join("")
       : `<div class="chart-empty">No answered messages yet</div>`;
   }
@@ -190,7 +264,7 @@
       $("routes").innerHTML = `<div class="routes-empty">No routes yet — one appears after the first message between two lines.</div>`;
       return;
     }
-    $("routes").innerHTML = routes.map((r) => `<div class="route-card" title="${esc(r.route || "")} — calls · answered · failed · average reply time">
+    $("routes").innerHTML = routes.map((r) => `<div class="route-card" data-tip="${esc(r.route || "")} — calls · answered · failed · average reply time">
       <span class="route-name">${esc(r.route || "")}</span>
       <span class="rs"><b>${r.calls}</b> calls</span>
       <span class="rs"><b>${r.answered}</b> answered</span>
@@ -212,7 +286,7 @@
       const mid = idx > 0 ? key.slice(idx + 1) : key;
       const tok = (m.tokens_in || 0) + (m.tokens_out || 0);
       const tip = `${key} — ${m.calls} replies · ${m.tokens_in || 0} in / ${m.tokens_out || 0} out tokens · ${fmtCost(m.cost_usd)}`;
-      return `<span class="mu-chip" title="${esc(tip)}"><b>${esc(mid)}</b><span class="mu-n">${m.calls}×</span></span>`;
+      return `<span class="mu-chip" data-tip="${esc(tip)}"><b>${esc(mid)}</b><span class="mu-n">${m.calls}×</span></span>`;
     }).join("");
   }
 
@@ -228,7 +302,7 @@
       ["Waiting time", `${Number(st.minutes_of_use || 0).toFixed(1)} min`, "Total time spent waiting for replies (minutes of use)"],
       ["Spend", fmtCost(st.total_cost_usd), "Model cost across all replies"],
     ];
-    $("lifetime").innerHTML = facts.map(([k, v, t]) => `<div title="${esc(t)}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("");
+    $("lifetime").innerHTML = facts.map(([k, v, t]) => `<div data-tip="${esc(t)}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("");
   }
 
   function renderBoardMeta() {
@@ -271,7 +345,7 @@
   function modelRow(s) {
     ensureModels(s.id);
     const label = modelLabel(s);
-    return `<div class="model-row"><span class="model-k">Model</span><button type="button" class="model-btn" data-system="${esc(s.id)}" title="Choose a model — current: ${esc(label)}">${esc(label)}</button></div>`;
+    return `<div class="model-row"><span class="model-k">Model</span><button type="button" class="model-btn" data-system="${esc(s.id)}" data-tip="Choose a model — current: ${esc(label)}">${esc(label)}</button></div>`;
   }
 
   function planMeters(plan) {
@@ -281,16 +355,16 @@
       const raw = mm && mm.percent != null ? Number(mm.percent) : null;
       const pct = raw == null ? 0 : Math.max(0, Math.min(100, raw));
       const lim = !!(mm && mm.limited);
-      return `<span class="meter-item${lim ? " limited" : ""}" title="Go ${label} window — ${raw != null ? Math.round(raw) + "% used" : "no data"}${lim ? " (limited)" : ""}"><span class="meter-tag">${tag}</span><span class="meter"><i style="width:${pct}%"></i></span><span class="meter-val">${raw != null ? Math.round(raw) + "%" : "—"}</span></span>`;
+      return `<span class="meter-item${lim ? " limited" : ""}" data-tip="Go ${label} window — ${raw != null ? Math.round(raw) + "% used" : "no data"}${lim ? " (limited)" : ""}"><span class="meter-tag">${tag}</span><span class="meter"><i style="width:${pct}%"></i></span><span class="meter-val">${raw != null ? Math.round(raw) + "%" : "—"}</span></span>`;
     };
     return `<div class="plan-row">
-      <span class="row-k" title="OpenCode Go plan allowance: R = rolling, W = weekly, M = monthly">Go plan</span>
+      <span class="row-k" data-tip="OpenCode Go plan allowance: R = rolling, W = weekly, M = monthly">Go plan</span>
       <span class="meters">${one("R", "rolling", g.rolling)}${one("W", "weekly", g.weekly)}${one("M", "monthly", g.monthly)}</span>
     </div>`;
   }
 
   function statCell(label, value, title) {
-    return `<div title="${esc(title || "")}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+    return `<div data-tip="${esc(title || "")}"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
   }
 
   function harnessInfo(s) {
@@ -320,10 +394,10 @@
     const okPct = outN ? Math.round(((u.answered_out || 0) / outN) * 100) + "%" : "—";
     const tok = u ? (u.tokens_in || 0) + (u.tokens_out || 0) : 0;
     const avgTxt = u && u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—";
-    const head = `<div class="line-head line-toggle" role="button" tabindex="0" aria-expanded="${open}" data-toggle="${esc(s.id)}" title="${open ? "Collapse" : "Expand"} ${esc(s.label || s.id)}">
-        <span class="led ${s.online ? "on" : "off"}" title="${s.online ? "Online" : "Offline"}"></span>
+    const head = `<div class="line-head line-toggle" role="button" tabindex="0" aria-expanded="${open}" data-toggle="${esc(s.id)}" data-tip="${open ? "Collapse" : "Expand"} ${esc(s.label || s.id)}">
+        <span class="led ${s.online ? "on" : "off"}" data-tip="Line is ${s.online ? "online" : "offline"}"></span>
         <h3 class="line-name"><span class="line-label">${esc(s.label || s.id)}</span>${open ? `<span class="line-id">${esc(s.id)}</span>` : ""}</h3>
-        <span class="line-harness${h.bridge ? " bridge" : ""}" title="${esc(h.title)}">${esc(h.label)}</span>
+        <span class="line-harness${h.bridge ? " bridge" : ""}" data-tip="${esc(h.title)}">${esc(h.label)}</span>
         <span class="line-lat">${s.online ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline"}</span>
         <span class="line-chev" aria-hidden="true">▾</span>
       </div>`;
@@ -348,7 +422,7 @@
         ? `<p class="line-status line-status-inline">${esc(s.status)}</p>`
         : `<p class="line-intro line-intro-inline">${esc(s.introduction || "")}</p>`;
       body = `${line1}
-        <div class="line-brief" title="Sent · Received · Answered · Avg reply — click the line for the full card">
+        <div class="line-brief" data-tip="Sent · Received · Answered · Avg reply — click the line for the full card">
           <span><b>${u ? u.sent || 0 : 0}</b> sent</span>
           <span><b>${u ? u.received || 0 : 0}</b> recv</span>
           <span><b>${okPct}</b> answered</span>
@@ -374,6 +448,7 @@
       ls.innerHTML = `<span class="dot"></span><span class="status-text">${down} link${down > 1 ? "s" : ""} down</span>`;
     } else { ls.className = "status-pill healthy"; ls.innerHTML = `<span class="dot"></span><span class="status-text">All links nominal</span>`; }
     sys.forEach((s) => ensureModels(s.id));
+    if (tip.target && !document.body.contains(tip.target)) hideTip();
   }
 
   // ---------------- searchable model picker ----------------

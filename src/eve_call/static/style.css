@@ -192,6 +192,20 @@ body {
 .viz-legend .lg.fault { background: #ff6f7f; }
 .viz-help { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- site tooltips (rendered by the page itself — no browser-native title popups) ---------- */
+.tip {
+  position: fixed; z-index: 90; pointer-events: none; max-width: min(320px, 88vw);
+  background: #0b1420; border: 1px solid var(--border); border-radius: 7px;
+  padding: 6px 9px; font-size: 11.5px; line-height: 1.45; color: var(--text-dim);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .55); white-space: pre-line;
+  animation: tipIn .12s ease-out;
+}
+.tip[hidden] { display: none; }
+.tip.below { animation-name: tipInDown; }
+@keyframes tipIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes tipInDown { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+[data-tip] { cursor: default; }
+
 /* routes strip — compact aligned table rows; scrolls past ~7 routes */
 .routes { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 7px 14px; border-top: 1px solid var(--border-soft); max-height: 240px; overflow: auto; }
 .routes-empty { font-size: 11.5px; color: var(--text-muted); }
@@ -267,6 +281,9 @@ body {
 .picker-hint { padding: 8px 16px 10px; color: var(--text-muted); font-size: 11px; border-top: 1px solid var(--border-soft); }
 
 /* ---------- misc ---------- */
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: #1e3045 transparent; scrollbar-width: thin; }
+}
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #1e3045; border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }

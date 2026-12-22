@@ -24,35 +24,35 @@
 
     <section class="kpis" aria-label="Key metrics">
       <div class="kpi-group">
-        <div class="kpi" title="Messages created today (UTC)">
+        <div class="kpi" data-tip="Messages created today (UTC)">
           <span class="kpi-label">Messages today</span><span class="kpi-value" id="k-today">0</span>
         </div>
-        <div class="kpi" title="Answer seizure ratio — answered ÷ attempts">
+        <div class="kpi" data-tip="Answer seizure ratio — answered ÷ attempts">
           <span class="kpi-label">ASR</span><span class="kpi-value" id="k-asr">—</span>
         </div>
-        <div class="kpi" title="Average call duration — time from delivery to reply">
+        <div class="kpi" data-tip="Average call duration — time from delivery to reply">
           <span class="kpi-label">Avg reply</span><span class="kpi-value" id="k-avg">—</span>
         </div>
-        <div class="kpi" title="95th percentile reply time">
+        <div class="kpi" data-tip="95th percentile reply time">
           <span class="kpi-label">P95 reply</span><span class="kpi-value" id="k-p95">—</span>
         </div>
-        <div class="kpi" title="Post-dial delay — time from creation to delivery">
+        <div class="kpi" data-tip="Post-dial delay — time from creation to delivery">
           <span class="kpi-label">Delivery</span><span class="kpi-value" id="k-pdd">—</span>
         </div>
       </div>
       <div class="kpi-group">
-        <div class="kpi" title="Messages awaiting delivery or a reply">
+        <div class="kpi" data-tip="Messages awaiting delivery or a reply">
           <span class="kpi-label">In flight</span><span class="kpi-value" id="k-flight">0</span>
         </div>
-        <div class="kpi" title="Failed messages (delivery errors or failed turns)">
+        <div class="kpi" data-tip="Failed messages (delivery errors or failed turns)">
           <span class="kpi-label">Faults</span><span class="kpi-value" id="k-faults">0</span>
         </div>
       </div>
       <div class="kpi-group kpi-right">
-        <div class="kpi" title="Tokens used by replies (input + output)">
+        <div class="kpi" data-tip="Tokens used by replies (input + output)">
           <span class="kpi-label">Tokens</span><span class="kpi-value" id="k-tokens">0</span>
         </div>
-        <div class="kpi" title="Model spend on replies">
+        <div class="kpi" data-tip="Model spend on replies">
           <span class="kpi-label">Spend</span><span class="kpi-value" id="k-spend">$0</span>
         </div>
       </div>
@@ -113,6 +113,7 @@
       <div id="picker-hint" class="picker-hint"></div>
     </div>
   </div>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
   <script src="/static/viz.js"></script>
   <script src="/static/app.js"></script>
 </body>
