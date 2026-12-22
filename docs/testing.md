@@ -6,7 +6,7 @@ OpenCode itself, which is replaced by a scriptable in-process mock.
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # .venv/bin/pip on Linux/macOS
-pytest -q                                                        # 38 tests
+pytest -q                                                        # 43 tests
 ```
 
 Other checks in CI:
@@ -73,6 +73,7 @@ Basic auth `opencode:<password>` and produces messages in OpenCode's shape: the 
 | `tests/test_m1.py` | 8 | Core conversation: health + registration + directory; round-trip + thread; clarifying-question multi-turn; `steer` mid-turn; faults + session recovery (401, 503 retry, 404 session re-create, offline); timeout is not cancel; waiting guard; `/hello` onboarding + skill endpoints |
 | `tests/test_m2.py` | 8 | Async + guardrails: async reply pings caller session via `_meta`; inbox fallback without caller session; timeout → late reply settles and pings; `set_status` + `list_agents`; `unregister_self`; depth guard (depth ≤ 3); burst fuse; `extract_reply` idle-gating unit test |
 | `tests/test_m3.py` | 6 | Dashboard & API: UI/state endpoint; SSE stream emits events; `/api/message/{id}` full detail (450/900-char texts survive vs 300-char snapshot; 404); `/api/messages` filters + brief shape; timezone config/`?tz=` for state + date-only `since` + hourly buckets; `fail_unresolved` marks stale pending messages |
+| `tests/test_files.py` | 5 | File attachments: raw upload/download API; `ask_agent(files=…)` reads the sender's file and delivers a native OpenCode prompt attachment; `attach_file` on sync replies; async reply files in notification/inbox/thread; bridge queue/outcome file ids; Python bridge marker stripping |
 | `tests/test_models.py` | 3 | Model selection: `list_models` / `set_model` tools (catalog, variants, `default` reset, unknown/ambiguous/bad-variant errors, session switching); HTTP `/api/models` GET/POST + state; server-side query filter |
 | `tests/test_telemetry.py` | 1 | Usage telemetry: tokens/cost recorded per CDR row; stats totals, `by_system`, `by_route`, `by_model`; `/api/stats`; CSV export columns |
 | `tests/test_tokens_plan.py` | 1 | Tokens/cost + plan meters: usage from mock assistant messages lands in stats; Go plan meters fetched on registration and returned by `/api/stats` |

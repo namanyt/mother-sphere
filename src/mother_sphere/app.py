@@ -6,9 +6,11 @@ import contextlib
 import csv
 import io
 import json
+import mimetypes
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request, Response
@@ -146,6 +148,19 @@ class MCPDispatcher:
         await (await self._app_for(system_id))(scope, receive, send)
 
 
+def _attachment_list(raw: str | None) -> list[dict]:
+    """Decode a message attachment JSON column into metadata dicts with dashboard download URLs."""
+    try:
+        items = json.loads(raw or "[]")
+    except Exception:
+        items = []
+    out = []
+    for f in items if isinstance(items, list) else []:
+        if isinstance(f, dict) and f.get("id"):
+            out.append({**f, "url": f"/api/files/{quote(str(f['id']))}"})
+    return out
+
+
 def brief_message(m: dict) -> dict:
     """Compact CDR row for dashboard lists (snapshot + /api/messages). Full text via /api/message/{id}."""
     return {
@@ -158,6 +173,8 @@ def brief_message(m: dict) -> dict:
         "delayed": bool(m.get("async_reply")), "depth": m.get("depth") or 0,
         "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
         "cost_usd": m.get("cost_usd"), "model": m.get("model"),
+        "files": _attachment_list(m.get("files_json")),
+        "reply_files": _attachment_list(m.get("reply_files_json")),
     }
 
 
@@ -238,7 +255,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         default_timeout_s=settings.default_timeout_s, max_timeout_s=settings.max_timeout_s,
         max_depth=settings.max_depth, burst_window_s=settings.burst_window_s,
         burst_limit=settings.burst_limit, settle_timeout_s=settings.settle_timeout_s,
-        notify_async=settings.notify_async,
+        notify_async=settings.notify_async, max_file_bytes=settings.max_file_bytes,
     )
     core = Core(settings=settings, store=store, hub=hub, registry=registry, conv=conv)
     dispatcher = MCPDispatcher(core, host=settings.host)
@@ -429,6 +446,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         registry.unregister(sid)
         return {"ok": True, "system": sid, "message": "removed from the switchboard"}
 
+    @app.post("/api/files")
+    async def api_upload_file(request: Request, name: str | None = None, mime: str | None = None):
+        """POST /api/files?name=&mime= — upload raw file bytes; returns {ok, file: {id, name, mime, size, sha256, url}}."""
+        raw = await request.body()
+        if not raw:
+            return JSONResponse({"ok": False, "error": "empty_file", "detail": "request body is empty"}, status_code=400)
+        if len(raw) > settings.max_file_bytes:
+            return JSONResponse(
+                {"ok": False, "error": "file_too_large",
+                 "detail": f"file is {len(raw)} bytes; limit is {settings.max_file_bytes}"},
+                status_code=413,
+            )
+        fname = (name or "file").strip() or "file"
+        fmime = (mime or mimetypes.guess_type(fname)[0] or "application/octet-stream").strip()
+        meta = store.insert_file(fname, fmime, raw, utcnow())
+        return {"ok": True, "file": {**meta, "url": f"/api/files/{quote(meta['id'])}"}}
+
+    @app.get("/api/files/{file_id}")
+    async def api_get_file(file_id: str):
+        """GET /api/files/{id} — download a stored attachment."""
+        f = store.get_file(file_id.strip())
+        if f is None:
+            return JSONResponse({"ok": False, "error": "not_found", "detail": f"no file '{file_id}'"}, status_code=404)
+        fname = str(f.get("name") or "file")
+        safe_ascii = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in fname)[:120] or "file"
+        disp = f"attachment; filename=\"{safe_ascii}\"; filename*=UTF-8''{quote(fname)}"
+        return Response(
+            content=f["data"], media_type=f.get("mime") or "application/octet-stream",
+            headers={"Content-Disposition": disp, "Content-Length": str(f.get("size") or len(f["data"]))},
+        )
+
     @app.get("/api/messages")
     async def api_messages(state: str | None = None, since: str | None = None,
                            tz: str | None = None, limit: int = 100):
@@ -486,6 +534,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "cache_read": m.get("cache_read_tokens"), "cache_write": m.get("cache_write_tokens"),
                 "cost_usd": m.get("cost_usd"), "model": m.get("model"),
                 "error_code": m.get("error_code"), "error_text": m.get("error_text"),
+                "files": _attachment_list(m.get("files_json")),
+                "reply_files": _attachment_list(m.get("reply_files_json")),
             },
         }
 

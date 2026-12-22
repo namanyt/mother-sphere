@@ -186,7 +186,7 @@ class BridgeAdapter(HarnessAdapter):
 
     async def send(
         self, session_id: str, *, message_id: str, text: str, description: str,
-        metadata: dict, delivery: str = "steer",
+        metadata: dict, delivery: str = "steer", files: list[dict] | None = None,
     ) -> None:
         """Enqueue a work item for the bridge (requires the bridge to be connected)."""
         if not self.line.connected():
@@ -194,11 +194,17 @@ class BridgeAdapter(HarnessAdapter):
                 "peer_offline",
                 f"{self._label} is not reachable — its bridge is not connected to the switchboard",
             )
-        self.line.queue.put_nowait({
+        item = {
             "session_id": session_id, "message_id": message_id, "text": text,
             "description": description, "metadata": metadata or {}, "delivery": delivery,
             "enqueued_at": utcnow(),
-        })
+        }
+        if files:
+            item["files"] = [
+                {k: f.get(k) for k in ("id", "name", "mime", "size") if f.get(k) is not None}
+                for f in files
+            ]
+        self.line.queue.put_nowait(item)
 
     async def poll_reply(self, session_id: str, message_id: str) -> dict:
         """Pop the outcome the bridge posted for message_id, or {'kind': 'none'}."""
@@ -268,4 +274,14 @@ def make_outcome(body: dict) -> dict:
         model = body.get("model")
         if model:
             outcome["model"] = str(model)
+        raw_files = body.get("files")
+        if isinstance(raw_files, list):
+            ids = []
+            for f in raw_files:
+                if isinstance(f, str) and f:
+                    ids.append(f)
+                elif isinstance(f, dict) and f.get("id"):
+                    ids.append(str(f["id"]))
+            if ids:
+                outcome["files"] = ids
     return outcome

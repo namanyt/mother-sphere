@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
 import os
+import re
 import shutil
 import signal
 import socket
@@ -284,6 +286,95 @@ class Bridge:
     def api(self, path: str) -> str:
         """Absolute switchboard URL for an /api/bridge/... path."""
         return self.sphere + path
+
+    # -- file attachments --------------------------------------------------------
+    @staticmethod
+    def _safe_name(name: str) -> str:
+        """A safe basename for local attachment downloads (no path separators/traversal)."""
+        base = str(name or "file").replace("\\", "/").rsplit("/", 1)[-1]
+        cleaned = "".join(c if (c.isalnum() or c in "._- ") else "_" for c in base).strip(" .")
+        return (cleaned or "file")[:120]
+
+    def _download_files(self, message_id: str, files: list) -> list[str]:
+        """Download message attachments into <state_dir>/files/<message_id>/ and return local paths."""
+        msg_dir = self.state_dir / "files" / self._safe_name(message_id)
+        paths: list[str] = []
+        for f in files:
+            if not isinstance(f, dict) or not f.get("id"):
+                continue
+            name = self._safe_name(f.get("name") or f.get("id"))
+            try:
+                msg_dir.mkdir(parents=True, exist_ok=True)
+                url = self.api("/api/files/" + urllib.parse.quote(str(f["id"]), safe=""))
+                with urllib.request.urlopen(url, timeout=60) as resp:
+                    data = resp.read()
+                target = msg_dir / name
+                if target.exists():
+                    n = len(list(msg_dir.iterdir()))
+                    target = msg_dir / f"{n}-{name}"
+                target.write_bytes(data)
+                paths.append(str(target))
+                self.vlog(f"attachment {name} -> {target} ({len(data)} bytes)")
+            except Exception as e:
+                self.log(f"could not download attachment {name}: {e}")
+        return paths
+
+    def _with_attachments(self, message_id: str, text: str, files: list) -> str:
+        """Append downloaded local attachment paths to the prompt text."""
+        paths = self._download_files(message_id, files)
+        if not paths:
+            return text
+        block = "Attached files (saved locally):\n" + "\n".join(f"- {p}" for p in paths)
+        return f"{text}\n\n{block}" if text else block
+
+    def _upload_file(self, path: str) -> str | None:
+        """Upload one local file to the switchboard; returns its file id or None."""
+        try:
+            p = Path(path).expanduser()
+            if not p.is_file():
+                self.log(f"attach marker file not found: {path}")
+                return None
+            data = p.read_bytes()
+            name = self._safe_name(p.name)
+            mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            url = self.api("/api/files?name=" + urllib.parse.quote(name) + "&mime=" + urllib.parse.quote(mime))
+            req = urllib.request.Request(url, data=data, method="POST", headers={
+                "Content-Type": "application/octet-stream",
+                "Accept": "application/json",
+                "User-Agent": USER_AGENT,
+            })
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                body = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+            fid = (body.get("file") or {}).get("id") if isinstance(body, dict) else None
+            if not fid:
+                self.log(f"upload rejected for {path}: {str(body)[:160]}")
+                return None
+            self.vlog(f"attached {name} -> {fid}")
+            return str(fid)
+        except Exception as e:
+            self.log(f"could not upload attachment {path}: {e}")
+            return None
+
+    def _extract_attachments(self, text: str) -> tuple[str, list[str]]:
+        """Strip [[attach: /path]] markers from a reply and upload each referenced file."""
+        ids: list[str] = []
+        pattern = re.compile(
+            r"(?m)^[ \t]*\[\[attach:\s*([^\]]+?)\]\][ \t]*(?:\r?\n)?"
+            r"|\[\[attach:\s*([^\]]+?)\]\]"
+        )
+
+        def repl(m):
+            path = (m.group(1) or m.group(2) or "").strip()
+            fid = self._upload_file(path)
+            if fid:
+                ids.append(fid)
+            return ""
+
+        clean = pattern.sub(repl, text)
+        if clean != text:
+            clean = re.sub(r"[ \t]+\n", "\n", clean)
+            clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+        return clean, ids
 
     # -- state -------------------------------------------------------------------
     def _load_state(self) -> None:
@@ -576,6 +667,9 @@ class Bridge:
         session_id = str(item.get("session_id") or "default")
         message_id = str(item.get("message_id") or "")
         text = str(item.get("text") or "")
+        files = item.get("files")
+        if isinstance(files, list) and files:
+            text = self._with_attachments(message_id, text, files)
         meta = item.get("metadata") or {}
         sender = ""
         if isinstance(meta, dict):
@@ -588,6 +682,12 @@ class Bridge:
             outcome = {"kind": "error", "text": str(e)}
         except Exception as e:  # never leave the switchboard waiting on a crash
             outcome = {"kind": "error", "text": f"bridge error: {e.__class__.__name__}: {e}"}
+        if outcome.get("kind") == "reply":
+            clean, file_ids = self._extract_attachments(outcome.get("text") or "")
+            if clean != (outcome.get("text") or ""):
+                outcome["text"] = clean
+            if file_ids:
+                outcome["files"] = file_ids
         dt = time.time() - t0
         outcome["message_id"] = message_id
         if outcome.get("kind") == "reply":

@@ -273,10 +273,20 @@ All endpoints are JSON under `/api/bridge/<system-id>/`:
 | Method & path | Body | Response |
 | --- | --- | --- |
 | `POST …/register` | `{introduction, label?, tags?, harness, version?, cwd?, hostname?, models?: [{provider,id,name?,variants?}]}` | `{ok, system, harness, poll_timeout_s, model}` — 409 `system_exists` if the id belongs to an OpenCode line |
-| `GET …/inbox?wait=25` | — | `{ok, items: [{session_id, message_id, text, description, metadata, delivery}], model}` (404 `not_registered` → re-register) |
-| `POST …/sessions/<sid>/turns` | `{message_id, kind: "reply"\|"error", text, usage?: {input,output,reasoning,cache_read,cache_write,cost}, model?}` | `{ok}` |
+| `GET …/inbox?wait=25` | — | `{ok, items: [{session_id, message_id, text, description, metadata, delivery, files?}], model}` (404 `not_registered` → re-register) |
+| `POST …/sessions/<sid>/turns` | `{message_id, kind: "reply"\|"error", text, usage?: {input,output,reasoning,cache_read,cache_write,cost}, model?, files?: [file_id]}` | `{ok}` |
 | `POST …/heartbeat` | `{}` | `{ok, model}` (keeps the line online up to 75 s between beats) |
 | `POST …/unregister` | — | removes the bridge line from the switchboard |
 
 The bridge must send `message_id` back exactly as received; replies are correlated to the original
 message through it.
+
+### Files / attachments
+
+- **Incoming files:** work items may carry `files: [{id, name, mime, size}]`. Both bridges download
+  each from `GET /api/files/{id}` into `<state_dir>/files/<message_id>/<name>` and append an
+  `Attached files (saved locally):` block with the local paths to the prompt.
+- **Reply files:** put `[[attach: /absolute/or/~/path]]` markers on their own lines in the harness
+  reply (e.g. `codex` / `agy` output). The bridge strips the markers, uploads each file with
+  `POST /api/files?name=…&mime=…` (raw body), and sends the returned file ids as `files` in the
+  turn outcome.

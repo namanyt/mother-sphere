@@ -149,14 +149,23 @@ class OpenCodeAdapter(HarnessAdapter):
 
     async def send(
         self, session_id: str, *, message_id: str, text: str, description: str,
-        metadata: dict, delivery: str = "steer",
+        metadata: dict, delivery: str = "steer", files: list[dict] | None = None,
     ) -> None:
-        """Deliver a message as an OpenCode synthetic notification (resume: true wakes the agent).
-        """
+        """Deliver a message: prompt with attachments when files are present, else synthetic."""
+        if files:
+            await self.client.prompt(
+                session_id, message_id=message_id, text=text, files=files,
+                metadata=metadata, delivery=delivery, resume=True,
+            )
+            return
         await self.client.synthetic(
             session_id, message_id=message_id, text=text, description=description,
             metadata=metadata, delivery=delivery, resume=True,
         )
+
+    async def read_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
+        """Read a file from this OpenCode line's filesystem via its fs API."""
+        return await self.client.read_file(path, max_bytes=max_bytes)
 
     async def poll_reply(self, session_id: str, message_id: str) -> dict:
         """Read the session's newest messages and extract the idle-gated reply to message_id."""

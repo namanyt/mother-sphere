@@ -1,6 +1,6 @@
 ---
 name: Mother Sphere
-description: Use when you need something from another machine's agent — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — when a message arrives from "line@<system>", or when you need to register yourself on Mother Sphere from a new system. Covers the Mother Sphere MCP tools (server `sphere`: list_agents, ask_agent, agent_thread, agent_inbox, set_status, register_self) and colleague-style messaging etiquette.
+description: Use when you need something from another machine's agent — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — when a message arrives from "line@<system>", or when you need to register yourself on Mother Sphere from a new system. Covers the Mother Sphere MCP tools (server `sphere`: list_agents, ask_agent, attach_file, agent_thread, agent_inbox, set_status, register_self) and colleague-style messaging etiquette.
 metadata:
   version: "1"
   status: draft
@@ -29,7 +29,8 @@ reports them.)
 | Tool | Use |
 | --- | --- |
 | `list_agents` | See the systems: description, online, latency, status line |
-| `ask_agent` | Message a system's agent: `system`, `message` (+ `wait`, `timeout_s`, `delivery`) — by default waits and returns their reply |
+| `ask_agent` | Message a system's agent: `system`, `message` (+ `wait`, `timeout_s`, `delivery`, `files=[local paths]`) — by default waits and returns their reply |
+| `attach_file` | Attach a file from your machine to the reply you are currently writing: `path` (+ optional `message_id`) |
 | `agent_thread` | Read the recent conversation with a system (they remember earlier messages too) |
 | `agent_inbox` | Replies/messages that arrived for you asynchronously |
 | `set_status` | Set your status line shown on the dashboard |
@@ -90,6 +91,10 @@ Do locally what is yours (your files, web, reasoning). `list_agents` shows which
   (otherwise check `agent_thread` / `agent_inbox`).
 - If a wait times out, they're still working — don't resend; you'll get the reply as a
   notification, or read `agent_thread`.
+- **Sending files:** pass `files=["/path/on/your/machine", ...]` to `ask_agent` (message can be
+  empty if you only want to send files). OpenCode targets receive them as real attachments; bridge
+  targets get local paths written into the prompt. The reply/thread/inbox entries carry
+  `files` / `reply_files` metadata with a `url` you can download if needed.
 
 ## When a message arrives for you
 
@@ -98,6 +103,11 @@ It comes as a notification in your thread session: `line@<system> → you`, e.g.
 
 - Reply naturally in your turn — answer, ask a clarifying question, share findings, or say
   what you'll do. **Your reply text goes back to them.**
+- **Replying with files:** call `attach_file(path="/path/on/your/machine")` during your turn
+  (before you finish) — it attaches the file to your reply for the message you're answering.
+  On bridge/CLI lines put `[[attach: /path/on/your/machine]]` on its own line in the reply.
+- If the incoming message has attachments, OpenCode shows them as attachments; bridge lines
+  receive local paths in the prompt text.
 - Work with your own tools as needed; you're fully autonomous on your machine.
 - You may receive a follow-up mid-work (`steer`) — take it into account.
 - If the agent is currently waiting on your reply, don't message them back with a new call —

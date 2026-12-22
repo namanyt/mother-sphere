@@ -108,6 +108,12 @@
     if (!c) return "$0";
     return "$" + (c < 0.01 ? c.toFixed(4) : c.toFixed(2));
   };
+  const fmtBytes = (n) => {
+    n = Number(n || 0);
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+    return n + " B";
+  };
 
   // ---------------- site tooltips (every tooltip is rendered by the page itself) ----------------
   // Any element with data-tip="..." gets a styled floating tooltip (hover after a short delay,
@@ -677,6 +683,12 @@
       <span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span>
       <span class="dm-x">${esc((m.state || "").replace("delivered", "sent"))}${m.error ? " · " + esc(m.error) : ""} · ${esc(cut(m.reply || m.text || "", 80))}</span>
     </div>`;
+  const dmFilesHtml = (files) => (files && files.length)
+    ? `<div class="dm-files">${files.map((f) => {
+        const href = f.url || ("/api/files/" + encodeURIComponent(f.id || ""));
+        return `<a class="dm-file" href="${esc(href)}" target="_blank" rel="noopener">${esc(f.name || f.id || "file")}</a><span class="dm-file-meta">${esc(f.mime || "application/octet-stream")} · ${esc(fmtBytes(f.size))}</span>`;
+      }).join("")}</div>`
+    : "";
 
   /** Full CDR modal markup for one message: chips, fields grid, full sent text and reply. */
   function renderMessageHtml(m) {
@@ -698,6 +710,7 @@
       ${m.error_code ? dmKv("Error", `${esc(m.error_code)}${m.error_text ? " — " + esc(m.error_text) : ""}`) : ""}
     </dl>`;
     html += `<div class="dm-sec">Sent message</div><div class="dm-text">${esc(m.text || "(empty)")}</div>`;
+    if ((m.files || []).length) html += `<div class="dm-sec">Attachments</div>${dmFilesHtml(m.files)}`;
     if (m.reply) {
       html += `<div class="dm-sec">Reply</div><div class="dm-text">${esc(m.reply)}</div>`;
     } else {
@@ -705,6 +718,7 @@
         : m.state === "failed" ? "No reply — the call failed." : m.state === "answered" ? "(empty reply)" : "Not answered yet.";
       html += `<div class="dm-sec">Reply</div><div class="dm-note">${esc(why)}</div>`;
     }
+    if ((m.reply_files || []).length) html += `<div class="dm-sec">Reply attachments</div>${dmFilesHtml(m.reply_files)}`;
     return html;
   }
 

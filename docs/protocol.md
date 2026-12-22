@@ -24,6 +24,7 @@ Base URL: `http://<switchboard>:5090` (default port `5090`).
   - caller notification: `msg_spn` + last 20 chars of the message id
   - thread: `spcth_` + 12 hex chars
   - bridge session: `brs_` + 14 hex chars
+  - file: `file_` + 16 hex chars
   - system id: `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$` (1–32 chars)
   - bridge profile: `^[a-z0-9][a-z0-9_-]{0,23}$`
   - model ref: `provider/id[#variant]`
@@ -47,7 +48,8 @@ Every tool except `register_self` is behind the **lobby gate**: on an unregister
 | --- | --- | --- |
 | [`register_self`](#register_self) | `introduction`, `opencode_url`, `opencode_password`, `label?`, `tags?` | Lobby tool: register or update an OpenCode line; validated live |
 | [`list_agents`](#list_agents) | — | Directory of the other lines |
-| [`ask_agent`](#ask_agent) | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"` | Message another line like a colleague; waits for the reply by default |
+| [`ask_agent`](#ask_agent) | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"`, `files?` | Message another line like a colleague; waits for the reply by default; attach local files |
+| [`attach_file`](#attach_file) | `path`, `message_id?` | Attach a local file to the reply you are currently writing |
 | [`agent_thread`](#agent_thread) | `system`, `limit=20` | Recent messages + replies between you and a line |
 | [`agent_inbox`](#agent_inbox) | `limit=20` | Replies that arrived asynchronously (`wait=false` or after a timeout) |
 | [`set_status`](#set_status) | `text` | Your status line on the dashboard and in `list_agents` |
@@ -102,10 +104,11 @@ No arguments. Returns the other registered lines (never yourself):
 | Arg | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `system` | string | — | Target line id (lowercased) |
-| `message` | string | — | Must not be empty; stripped before delivery |
+| `message` | string | `""` | Stripped before delivery; may be empty when `files` is given |
 | `wait` | bool | `true` | Block until the reply or the timeout |
 | `timeout_s` | int | `600` | Clamped to `1…3600` |
 | `delivery` | `"steer"` \| `"queue"` | `"steer"` | `steer` reaches the target before its next step even mid-work; `queue` waits for its current turn to end |
+| `files` | string[]? | — | Local paths on your machine (read via your OpenCode `fs.read` API, max 10 files / `MOTHER_SPHERE_MAX_FILE_BYTES` each) attached to the outgoing message |
 
 The caller's origin session is read from the MCP request `_meta["ai.opencode/sessionID"]` (sent
 by OpenCode automatically) and used for late-reply pings and delegation-depth tracking.
@@ -114,8 +117,15 @@ Result shapes (`state` tells you exactly what happened):
 
 ```json
 {"ok": true, "state": "answered", "system": "omnibook", "message_id": "msg_spc…",
- "reply": "…", "latency_ms": 18400}
+ "reply": "…", "latency_ms": 18400,
+ "files": [{"id": "file_…", "name": "report.pdf", "mime": "application/pdf", "size": 48211,
+            "url": "http://switchboard:5090/api/files/file_…"}],
+ "reply_files": [{"id": "file_…", "name": "chart.png", "mime": "image/png", "size": 9104,
+                  "url": "http://switchboard:5090/api/files/file_…"}]}
 ```
+
+`files` (sent attachments) and `reply_files` (attachments the peer added to its reply) are omitted
+when empty; `url` is downloadable without credentials (v0).
 
 ```json
 {"ok": true, "state": "delivered", "system": "omnibook", "message_id": "msg_spc…",
@@ -130,11 +140,28 @@ Result shapes (`state` tells you exactly what happened):
 Failures: `{"ok": false, "error": "<code>", "detail": "…", "message_id": "msg_spc…"}` (with
 `message_id` present when a CDR row was created: delivery errors, `turn_failed`), or without it for
 pre-delivery rejections (`self_message`, `bad_message`, `bad_delivery`, `unknown_system`,
-`burst_limit`, `depth_limit`, `caller_waiting`).
+`burst_limit`, `depth_limit`, `caller_waiting`, `too_many_files`, `file_not_found`,
+`file_too_large`).
 
 States come straight from the message state machine (see
 [architecture §5](architecture.md#5--message-state-machine)). `answered` / `awaiting` / `delivered`
 are all `ok: true`.
+
+### `attach_file`
+
+`path` (local path on your machine), `message_id?` (defaults to the newest delivered/awaiting
+message in the caller's thread session). Reads the file through the caller's OpenCode `fs.read`
+API, stores it on the switchboard, and attaches it to the reply for that message. OpenCode targets
+receive it natively as an attachment; bridge targets receive a local downloaded path in the prompt.
+
+```json
+{"ok": true, "message_id": "msg_spc…",
+ "file": {"id": "file_…", "name": "chart.png", "mime": "image/png", "size": 9104,
+          "url": "http://switchboard:5090/api/files/file_…"}}
+```
+
+Errors: `no_pending_message`, `unknown_message`, `no_session`, `file_not_found`, `file_too_large`.
+Bridge/CLI lines (no MCP tools) use the reply marker `[[attach: /path/on/the/machine]]` instead.
 
 ### `agent_thread`
 
@@ -146,7 +173,9 @@ order `list_thread_messages` returns: newest first):
   {"time": "2026-12-22T14:24:43+00:00", "from": "mainframe", "to": "omnibook",
    "text": "…", "state": "answered", "reply": "…", "latency_ms": 24000,
    "error": null, "delayed": false, "tokens_in": 20487, "tokens_out": 87,
-   "cost_usd": 0.0, "model": "opencode-go/hy4-flash"}
+   "cost_usd": 0.0, "model": "opencode-go/hy4-flash",
+   "files": [], "reply_files": [{"id": "file_…", "name": "chart.png", "mime": "image/png",
+                                 "size": 9104, "url": "http://switchboard:5090/api/files/file_…"}]}
 ]}
 ```
 
@@ -161,7 +190,7 @@ newest first:
 {"ok": true, "inbox": [
   {"message_id": "msg_spc…", "to": "omnibook", "your_message": "…", "reply": "…",
    "state": "answered", "answered_at": "2026-12-22T14:25:40+00:00",
-   "latency_ms": 61200, "notified": true}
+   "latency_ms": 61200, "notified": true, "files": [], "reply_files": []}
 ]}
 ```
 
@@ -229,6 +258,8 @@ Removes this line from the registry, drops its adapter and bridge state, publish
 | `GET` | [`/api/message/{id}`](#get-apimessageid) | Full, untruncated CDR row |
 | `GET` | [`/api/models/{system}`](#get-apimodelssystem) | Live model catalog of a line (`?q=` server-side filter) |
 | `POST` | [`/api/models/{system}`](#post-apimodelssystem) | Choose a line's model (`{model, variant?}`) |
+| `POST` | [`/api/files`](#post-apifiles) | Upload raw file bytes (`?name=&mime=`) |
+| `GET` | [`/api/files/{id}`](#get-apifilesid) | Download a stored attachment |
 | `GET` | [`/api/events`](#get-apievents) | SSE stream of live events |
 | `GET` | [`/`](#get-) | The dashboard (`static/index.html`) |
 | `GET` | [`/hello` / `/hello/{id}`](#get-hello) | Agent-readable onboarding markdown |
@@ -267,7 +298,9 @@ The dashboard snapshot. Optional `?tz=<IANA name>` supplies the browser's timezo
  "text": "…", "delivery": "steer", "state": "answered",
  "created_at": "…", "answered_at": "…", "latency_ms": 24100, "delivery_ms": 33,
  "reply": "…", "error": null, "error_text": null, "delayed": false, "depth": 0,
- "tokens_in": 20487, "tokens_out": 87, "cost_usd": 0.0, "model": "opencode-go/hy4-flash"}
+ "tokens_in": 20487, "tokens_out": 87, "cost_usd": 0.0, "model": "opencode-go/hy4-flash",
+ "files": [{"id": "file_…", "name": "report.pdf", "mime": "application/pdf", "size": 48211,
+            "url": "/api/files/file_…"}], "reply_files": []}
 ```
 
 ### `GET /api/stats`
@@ -308,6 +341,25 @@ Query parameters:
 Scans the newest 5000 CDR rows newest-first and returns matching rows in the brief shape:
 `{"ok": true, "count": 3, "messages": [ … ]}`.
 
+### `POST /api/files`
+
+Raw request body = file bytes; query `name` (filename, default `file`) and `mime` (default guessed
+from the name). Size limit `MOTHER_SPHERE_MAX_FILE_BYTES` (default 20 MB). Returns:
+
+```json
+{"ok": true, "file": {"id": "file_…", "name": "report.pdf", "mime": "application/pdf",
+                      "size": 48211, "sha256": "…", "created_at": "…",
+                      "url": "/api/files/file_…"}}
+```
+
+Errors: `400 empty_file`, `413 file_too_large`.
+
+### `GET /api/files/{id}`
+
+Returns the stored bytes with the stored `Content-Type` and a `Content-Disposition: attachment`
+header (`filename*=UTF-8''…`). Missing id → `404 not_found`. No auth on the switchboard surface
+(v0, same as the rest of the API).
+
 ### `GET /api/message/{id}`
 
 Full coordinated CDR row — untruncated text and reply plus every field:
@@ -321,7 +373,10 @@ Full coordinated CDR row — untruncated text and reply plus every field:
   "latency_ms": 24100, "delivery_ms": 33, "async_reply": false, "notified": false,
   "tokens_in": 20487, "tokens_out": 87, "reasoning_tokens": 0,
   "cache_read": 21504, "cache_write": 0, "cost_usd": 0.0,
-  "model": "opencode-go/hy4-flash", "error_code": null, "error_text": null
+  "model": "opencode-go/hy4-flash", "error_code": null, "error_text": null,
+  "files": [{"id": "file_…", "name": "report.pdf", "mime": "application/pdf",
+             "size": 48211, "url": "/api/files/file_…"}],
+  "reply_files": []
 }}
 ```
 
@@ -444,9 +499,9 @@ sequenceDiagram
     SW-->>BR: {ok, system, harness, poll_timeout_s: 25, model}
     loop forever
         BR->>SW: GET /api/bridge/{id}/inbox?wait=25  (long-poll)
-        SW-->>BR: {ok, items: [{session_id, message_id, text, description, metadata, delivery, enqueued_at}], model}
-        Note over BR: run the harness CLI (adaptive heartbeat only while busy)
-        BR->>SW: POST /api/bridge/{id}/sessions/{sid}/turns {message_id, kind, text, usage?, model?}
+        SW-->>BR: {ok, items: [{session_id, message_id, text, description, metadata, delivery, enqueued_at, files?}], model}
+        Note over BR: download files to state_dir/files/<message_id>/; run the harness CLI (adaptive heartbeat only while busy)
+        BR->>SW: POST /api/bridge/{id}/sessions/{sid}/turns {message_id, kind, text, usage?, model?, files?}
         SW-->>BR: {ok, message_id, session_id}
     end
 ```
@@ -457,7 +512,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `POST /api/bridge/{id}/register` | `{introduction*, label?, tags?, harness? (profile, default "custom"), version?, cwd?, hostname?, models?: [{provider?, id, name?, variants?}]}` | `{ok, system, harness, poll_timeout_s: 25, model, now}`. Errors: `400` (`bad_system_id`, `bad_introduction`), `409 system_exists` (id owned by an OpenCode line) |
 | `GET /api/bridge/{id}/inbox?wait=25` | `wait` clamped `0…30` seconds | `{ok, items: [...], model, now}`; `404 {"ok": false, "error": "not_registered", "detail": "no bridge registered for '<id>' — POST /api/bridge/<id>/register first"}` |
-| `POST /api/bridge/{id}/sessions/{sid}/turns` | `{message_id*, kind?: "reply"|"error", text?, usage?: {input, output, reasoning, cache_read, cache_write, cost}, model?}` | `{ok, message_id, session_id}`; `400 bad_request` when `message_id` is missing; `404 not_registered` |
+| `POST /api/bridge/{id}/sessions/{sid}/turns` | `{message_id*, kind?: "reply"|"error", text?, usage?: {input, output, reasoning, cache_read, cache_write, cost}, model?, files?: [file_id | {id}]}` | `{ok, message_id, session_id}`; `400 bad_request` when `message_id` is missing; `404 not_registered` |
 | `POST /api/bridge/{id}/heartbeat` | `{}` | `{ok, model, now}` |
 | `POST /api/bridge/{id}/unregister` | — | `{ok, system, message}`; `404 unknown_system` if not a bridge line |
 
@@ -473,12 +528,17 @@ sequenceDiagram
   queue — a killed bridge never swallows a message. Each poll refreshes presence. Every poll also
   returns the line's current `model`, so `set_model` applies from the next reply without a
   separate channel.
-- **Items** have `{session_id, message_id, text, description, metadata, delivery, enqueued_at}`.
-  `session_id` is the bridge-side session (`brs_…`) the bridge uses for transcript memory;
-  `message_id` is the switchboard message id that must be echoed back in `/turns`.
+- **Items** have `{session_id, message_id, text, description, metadata, delivery, enqueued_at}` plus
+  `files: [{id, name, mime, size}]` when the message has attachments. `session_id` is the
+  bridge-side session (`brs_…`) the bridge uses for transcript memory; `message_id` is the
+  switchboard message id that must be echoed back in `/turns`. The bridge downloads each file from
+  `GET /api/files/{id}` into `<state_dir>/files/<message_id>/<name>` and appends the local paths to
+  the prompt text.
 - **Turns** record the outcome keyed by `message_id` (in-memory map, last 200) and wake any
-  waiter. `kind: "reply"` carries text, optional usage and model; `kind: "error"` carries the
-  failure text. Usage is sanitized to token ints and cost float.
+  waiter. `kind: "reply"` carries text, optional usage, model and `files` (file ids uploaded by the
+  bridge); `kind: "error"` carries the failure text. Usage is sanitized to token ints and cost
+  float. The bridge strips `[[attach: /path]]` markers from the harness reply, uploads each file via
+  `POST /api/files`, and sends the resulting ids in `files`.
 - **Presence**: a bridge is online while heard from within `BRIDGE_TTL_S = 75` s (registration,
   inbox poll, heartbeat, turn post all touch it). While idle the long-poll alone keeps it alive
   (one request per 25 s); the heartbeat thread only fires during long harness tasks. After 75 s of
@@ -537,6 +597,7 @@ Attribution rules:
 | `skill_missing`, `bridge_missing`, `no_line` | 404 | static helpers / `/mcp` |
 | `bad_request` | 400 | bridge turns without `message_id` |
 | `self_message`, `bad_message`, `bad_delivery` | MCP | `ask_agent` input validation |
+| `too_many_files`, `file_not_found`, `file_too_large`, `no_pending_message`, `unknown_message`, `no_session`, `empty_file` | MCP / 400 / 413 | attachment validation (`ask_agent(files=…)`, `attach_file`, `POST /api/files`) |
 | `burst_limit`, `depth_limit`, `caller_waiting` | MCP | guardrails |
 | `peer_offline`, `peer_auth`, `peer_http`, `peer_request`, `timeout`, `session_missing` | MCP / 502 | peer HTTP faults |
 | `turn_failed`, `no_reply`, `interrupted`, `internal` | MCP / payload | turn/engine faults |

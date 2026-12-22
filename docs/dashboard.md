@@ -115,7 +115,7 @@ Panel footer **Lifetime**: Messages, Answered, Faults, Threads, Tokens, Cache re
 
 | Trigger | Modal | Contents |
 | --- | --- | --- |
-| Activity row / message row inside a modal | Message | state/delivery/depth/async/model chips, CDR grid (ids, times, latency, PDD, tokens, cost, error), full sent text, full reply (or the reason there is none) |
+| Activity row / message row inside a modal | Message | state/delivery/depth/async/model chips, CDR grid (ids, times, latency, PDD, tokens, cost, error), full sent text, attachment download links, full reply (or the reason there is none), reply attachment links |
 | Line card ⓘ or canvas node tooltip → "pick model"/click | Line | intro, status, traffic, tokens, spend, model button, Go plan table, registry info, tags, recent messages |
 | Model chip (in *Model usage*) | Model | model ref, replies, share of answered, tokens in/out/total, avg tokens/reply, spend, recent replies on that model |
 | Canvas edge click | Route | calls, answered, failed, ASR, avg reply, last 12 messages on that route |

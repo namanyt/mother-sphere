@@ -31,7 +31,7 @@ fault, a KPI strip, collapsible line cards, a clickable activity feed and 24 h c
 | **Why** | Your agents live on different machines with different capabilities (GPUs, Windows-only tools, always-on boxes, local files). The owner of the thing is the agent that should answer — Mother Sphere lets them ask each other. |
 | **Harness-agnostic** | Native **OpenCode** lines (direct HTTP API) and **bridge** lines for Codex CLI, Antigravity CLI or any command that takes a prompt and prints a reply. Same directory, same tools, same telemetry for all of them. |
 | **Telephone-exchange metaphor** | Directory & registry · circuits (threads) · call setup & delivery · reply correlation · fault handling · flow control · CDRs & alarms. |
-| **Interface** | Per-line MCP servers (`/mcp/<system-id>`, 9 tools) + REST API + SSE stream + one self-contained dashboard. |
+| **Interface** | Per-line MCP servers (`/mcp/<system-id>`, 10 tools) + REST API + SSE stream + one self-contained dashboard. |
 | **Dashboard** | A navigable **3D canvas viewport**: lines on a true circle → drag to orbit, right-drag to pan, scroll to zoom, double-click to reset; every KPI and row opens a detail modal. |
 | **Footprint** | One Python process (FastAPI + uvicorn) + one SQLite file. The native bridge is a 238 KB zero-dependency binary (0.93 MB private memory idle). |
 | **Live fleet** | 4 machines, 6 lines, 1 switchboard — in daily use (see [how I use it](#how-i-use-it--a-real-deployment)). |
@@ -136,7 +136,7 @@ flowchart TB
     BR1["bridge line<br/>(CLI + sphere-bridge)"]
   end
   subgraph APP["mother-sphere process"]
-    MCP["MCPDispatcher<br/>/mcp/:id — 9 tools per line"]
+    MCP["MCPDispatcher<br/>/mcp/:id — 10 tools per line"]
     API["REST + SSE<br/>/api/state · /api/stats · /api/messages · /api/events"]
     BRAPI["bridge protocol<br/>/api/bridge/:id/register · inbox · turns · heartbeat"]
     CONV["Conversation<br/>threads · delivery · wait_reply · settle · guardrails"]
@@ -279,7 +279,8 @@ Three tables plus an event log, all in SQLite (WAL):
 - **`messages`** — the CDR table: from/to, text, delivery, state, session id, depth,
   `caller_session`, `async_reply`, `notified`, created/delivered/answered timestamps,
   `latency_ms`, `delivery_ms`, tokens (in/out/reasoning/cache r/w), `cost_usd`, `model`,
-  `reply_text`, error fields.
+  `reply_text`, error fields, `files_json` / `reply_files_json` attachment metadata.
+- **`files`** — attachment blobs (`file_` + 16 hex id, name, mime, size, sha256, data, created_at).
 - **`events`** — persisted hub events (pruned to ~5000).
 
 ### Telemetry — telecom-style
@@ -392,7 +393,7 @@ mother-sphere/
 │  ├─ conversation.py      # threads · delivery · reply correlation · settle · guardrails
 │  ├─ registry.py          # directory · registration · presence · adapter cache
 │  ├─ store.py             # SQLite schema + CRUD + stats() telemetry
-│  ├─ mcp_servers.py       # per-line MCP server (9 tools)
+│  ├─ mcp_servers.py       # per-line MCP server (10 tools)
 │  ├─ opencode_client.py   # async OpenCode V2 HTTP client (fault mapping, retries)
 │  ├─ harnesses/
 │  │  ├─ base.py           # HarnessAdapter contract + model resolution
@@ -412,7 +413,7 @@ mother-sphere/
 ├─ skills/sphere/SKILL.md  # agent skill: tools, etiquette, registration
 ├─ config/lines.example.json
 ├─ docs/                   # deep documentation (see below) + screenshots
-├─ tests/                  # 38 pytest tests: mock OpenCode peers + real bridge E2E
+├─ tests/                  # 43 pytest tests: mock OpenCode peers + real bridge E2E
 ├─ demo/                   # seed_demo.py · mock_servers.py
 ├─ Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ├─ PLAN.md                 # milestone log & design history
@@ -491,7 +492,7 @@ link, click any KPI.
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # Windows (or .venv/bin/pip)
-pytest                                                           # 38 tests
+pytest                                                           # 43 tests
 node --check src/mother_sphere/static/app.js
 node --check src/mother_sphere/static/viz.js
 python -m mother_sphere                                          # run the switchboard locally
@@ -511,7 +512,8 @@ behind the lobby gate (`not_registered` until the line registers):
 | --- | --- |
 | `register_self` | Register or update an **OpenCode** line (introduction, `opencode_url`, `opencode_password`, label, tags) — validated live via `/api/info` |
 | `list_agents` | Directory of the other lines: card, tags, status, harness, model, online, latency |
-| `ask_agent` | Message another line like a colleague (`system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"`) — returns the reply, or `awaiting` with the promise of a notification |
+| `ask_agent` | Message another line like a colleague (`system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"`, `files=[local paths]`) — returns the reply, or `awaiting` with the promise of a notification; attachments are delivered natively to OpenCode lines or as local paths to bridge lines |
+| `attach_file` | Attach a file from your machine to the reply you're currently writing (`path`, optional `message_id`) |
 | `agent_thread` | Recent messages + replies between you and a line (`system`, `limit=20`) |
 | `agent_inbox` | Replies that arrived asynchronously |
 | `set_status` | Your status line on the dashboard |
@@ -530,6 +532,7 @@ behind the lobby gate (`not_registered` until the line registers):
 | `GET` | `/api/messages` | Compact CDR list — `?state=`, `?since=`, `?limit=` (KPI modals) |
 | `GET` | `/api/message/{id}` | Full, untruncated CDR row |
 | `GET` / `POST` | `/api/models/{system}` | Live model catalog (`?q=`) / choose a line's model |
+| `POST` / `GET` | `/api/files` · `/api/files/{id}` | Upload raw file bytes (`?name=&mime=`) / download an attachment |
 | `GET` | `/api/events` | SSE stream (`hello`, all event types, 15 s keepalive) |
 | `GET` | `/hello`, `/hello/{id}?harness=` | Agent-readable onboarding markdown |
 | `GET` | `/skill/SKILL.md` | The agent skill file |
@@ -609,7 +612,7 @@ Things it actually does day to day:
 | [Dashboard](docs/dashboard.md) | Layout, KPI definitions & formulas, modal map, the 3D canvas engine with camera & layout math, responsive breakpoints, accessibility |
 | [Onboarding](docs/onboarding.md) | `/hello` pages, OpenCode flow, CLI bridge flow, flags, native binary, troubleshooting |
 | [Deployment](docs/deployment.md) | Docker, bare metal, env vars, data & backups, git-push deploys, network exposure & security, restart semantics, limits |
-| [Testing](docs/testing.md) | Fixtures, mock OpenCode peer, what each of the 38 tests covers, bridge E2E, CI |
+| [Testing](docs/testing.md) | Fixtures, mock OpenCode peer, what each of the 43 tests covers, bridge E2E, CI |
 | [Fleet ops](docs/fleet-ops.md) | Coordinating fleet-wide updates over the switchboard itself |
 | [Bridge guide](bridge/README.md) · [Native bridge](bridge/native/README.md) | The bridge programs: flags, presets, protocol, migration, troubleshooting |
 | [PLAN.md](PLAN.md) | Milestone log M0 → M5.17 with the reasoning behind each step |
@@ -632,9 +635,9 @@ is true today, and what is not:
 - **Bridge durability is limited.** Queues and outcomes live in switchboard memory: a restart
   fails what was in flight (`interrupted`) and bridges re-register within seconds. Transcript
   memory on the bridge side persists in `<system>.json`.
-- **Not implemented (backlog):** named threads, attachments, broadcast, MCP-served skill
+- **Not implemented (backlog):** named threads, broadcast, MCP-served skill
   extension, replay, persisted bridge queues, Antigravity native resume.
-- **Numbers in this repo are from the live fleet:** 4 machines, 6 lines, 38 pytest tests + CI
+- **Numbers in this repo are from the live fleet:** 4 machines, 6 lines, 43 pytest tests + CI
   (pytest + native Rust build). Footprint figures for the native bridge were measured idle on
   MAINFRAME (430 KB stable / 238 KB slim binary; 4.65 MB working set / 0.93 MB private; 0% CPU).
 

@@ -1,9 +1,11 @@
-"""SQLite storage: registry (systems), threads, messages (CDR)."""
+"""SQLite storage: registry (systems), threads, messages (CDR), files."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -66,9 +68,20 @@ CREATE TABLE IF NOT EXISTS messages (
   model TEXT,
   reply_text TEXT,
   error_code TEXT,
-  error_text TEXT
+  error_text TEXT,
+  files_json TEXT NOT NULL DEFAULT '[]',
+  reply_files_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at);
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL,
@@ -87,7 +100,7 @@ _MESSAGE_FIELDS = {
     "latency_ms", "delivery_ms", "reply_text", "error_code", "error_text",
     "depth", "caller_session", "async_reply", "notified",
     "input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens",
-    "cache_write_tokens", "cost_usd", "model",
+    "cache_write_tokens", "cost_usd", "model", "files_json", "reply_files_json",
 }
 
 
@@ -128,6 +141,8 @@ class Store:
             self._ensure_column("systems", "plan_at", "TEXT")
             self._ensure_column("systems", "model", "TEXT")
             self._ensure_column("systems", "harness", "TEXT NOT NULL DEFAULT 'opencode'")
+            self._ensure_column("messages", "files_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column("messages", "reply_files_json", "TEXT NOT NULL DEFAULT '[]'")
             self._conn.commit()
 
     def _ensure_column(self, table: str, col: str, decl: str) -> None:
@@ -276,12 +291,19 @@ class Store:
     # -- messages (CDR) ----------------------------------------------------
     def insert_message(self, d: dict) -> None:
         """Insert a new CDR row (state is usually 'created')."""
+        files_json = d.get("files_json")
+        if files_json is None:
+            files_json = json.dumps(d.get("files") or [], ensure_ascii=False)
+        reply_files_json = d.get("reply_files_json")
+        if reply_files_json is None:
+            reply_files_json = json.dumps(d.get("reply_files") or [], ensure_ascii=False)
         with self._lock:
             self._conn.execute(
                 "INSERT INTO messages (id,thread_id,from_sys,to_sys,text,delivery,state,"
                 "opencode_session_id,depth,caller_session,async_reply,notified,created_at,"
-                "delivered_at,answered_at,latency_ms,reply_text,error_code,error_text) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "delivered_at,answered_at,latency_ms,reply_text,error_code,error_text,"
+                "files_json,reply_files_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     d["id"], d["thread_id"], d["from_sys"], d["to_sys"], d["text"],
                     d.get("delivery"), d["state"], d.get("opencode_session_id"),
@@ -289,6 +311,7 @@ class Store:
                     int(d.get("async_reply") or 0), int(d.get("notified") or 0), d["created_at"],
                     d.get("delivered_at"), d.get("answered_at"), d.get("latency_ms"),
                     d.get("reply_text"), d.get("error_code"), d.get("error_text"),
+                    files_json, reply_files_json,
                 ),
             )
             self._conn.commit()
@@ -356,6 +379,51 @@ class Store:
                 (system_id, int(limit)),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def find_pending_message(self, system_id: str, session_id: str) -> dict | None:
+        """Newest delivered/awaiting message to system_id in session_id (for reply attachments)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM messages WHERE to_sys=? AND opencode_session_id=? "
+                "AND state IN ('delivered','awaiting') ORDER BY rowid DESC LIMIT 1",
+                (system_id, session_id),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    # -- files (attachments) ------------------------------------------------
+    def insert_file(self, name: str, mime: str, data: bytes, created_at: str) -> dict:
+        """Store one file blob and return its metadata (id, name, mime, size, sha256, created_at)."""
+        fid = "file_" + uuid.uuid4().hex[:16]
+        digest = hashlib.sha256(data).hexdigest()
+        meta = {"id": fid, "name": name, "mime": mime, "size": len(data),
+                "sha256": digest, "created_at": created_at}
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO files (id,name,mime,size,sha256,data,created_at) VALUES (?,?,?,?,?,?,?)",
+                (fid, name, mime, len(data), digest, sqlite3.Binary(data), created_at),
+            )
+            self._conn.commit()
+        return meta
+
+    def get_file(self, fid: str, *, include_data: bool = True) -> dict | None:
+        """Fetch a file row by id (blob included unless include_data=False), or None."""
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        if not include_data:
+            d.pop("data", None)
+        return d
+
+    def get_files_meta(self, ids: list[str]) -> list[dict]:
+        """Metadata for a list of file ids in order, skipping ids that do not exist."""
+        out = []
+        for fid in ids:
+            d = self.get_file(str(fid), include_data=False)
+            if d is not None:
+                out.append({k: d[k] for k in ("id", "name", "mime", "size", "sha256", "created_at") if k in d})
+        return out
 
     # -- events (persisted hub log) ------------------------------------------
     def insert_event(self, ev: dict) -> None:

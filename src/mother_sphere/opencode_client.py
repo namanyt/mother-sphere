@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from urllib.parse import quote
 
 import httpx
 
@@ -114,6 +116,58 @@ class OpenCodeClient:
             },
         )
         return r.json().get("data", {})
+
+    async def prompt(
+        self, session_id: str, *, message_id: str, text: str, files: list[dict] | None = None,
+        metadata: dict, delivery: str = "steer", resume: bool = True,
+    ) -> dict:
+        """POST /api/session/{id}/prompt — deliver a user message, optionally with file attachments."""
+        body: dict = {
+            "id": message_id, "text": text, "metadata": metadata,
+            "delivery": delivery, "resume": resume,
+        }
+        if files:
+            body["files"] = [
+                {
+                    "uri": f"data:{f.get('mime') or 'application/octet-stream'};base64,"
+                           + base64.b64encode(f.get("data") or b"").decode("ascii"),
+                    "name": f.get("name") or "file",
+                }
+                for f in files
+            ]
+        r = await self._request("POST", f"/api/session/{session_id}/prompt", json=body)
+        try:
+            return r.json().get("data", {})
+        except Exception:
+            return {}
+
+    async def read_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
+        """GET /api/fs/read/{path} — read a file on this peer's machine (streamed, size-capped)."""
+        url_path = "/api/fs/read/" + quote(str(path), safe="/")
+        try:
+            async with self._client.stream("GET", url_path, timeout=60.0) as resp:
+                if resp.status_code == 200:
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.aiter_bytes():
+                        total += len(chunk)
+                        if max_bytes is not None and total > max_bytes:
+                            raise SphereError(
+                                "file_too_large",
+                                f"{self._sys()} file '{path}' exceeds the {max_bytes}-byte limit",
+                            )
+                        chunks.append(chunk)
+                    return b"".join(chunks)
+                if resp.status_code == 404:
+                    raise SphereError("file_not_found", f"{self._sys()} has no file '{path}'")
+                if resp.status_code in (401, 403):
+                    raise SphereError("peer_auth", f"{self._sys()} rejected the credentials (HTTP {resp.status_code})")
+                body = (await resp.aread()).decode("utf-8", "replace")
+                raise SphereError("peer_http", f"{self._sys()} HTTP {resp.status_code} reading '{path}': {body[:200]}")
+        except SphereError:
+            raise
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.TransportError, httpx.TimeoutException) as e:
+            raise SphereError("peer_offline", f"{self._sys()} unreachable reading '{path}' ({e.__class__.__name__})")
 
     async def wait(self, session_id: str, timeout: float = 15.0) -> bool:
         """POST /api/experimental/session/{id}/wait. True = idle; False = client timed out."""

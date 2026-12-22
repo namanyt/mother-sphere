@@ -58,9 +58,17 @@ class HarnessAdapter(ABC):
     @abstractmethod
     async def send(
         self, session_id: str, *, message_id: str, text: str, description: str,
-        metadata: dict, delivery: str = "steer",
+        metadata: dict, delivery: str = "steer", files: list[dict] | None = None,
     ) -> None:
-        """Deliver a message into a session (waking the agent). Raises ``session_missing`` if gone."""
+        """Deliver a message into a session (waking the agent). Raises ``session_missing`` if gone.
+
+        `files` are normalized attachment dicts ({id, name, mime, size, data}); adapters deliver
+        them natively when supported (OpenCode prompt attachments) or by reference (bridge).
+        """
+
+    async def read_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
+        """Read a file on this line's machine (OpenCode harnesses only)."""
+        raise SphereError("unsupported", f"{self._label} cannot read local files through the switchboard")
 
     @abstractmethod
     async def poll_reply(self, session_id: str, message_id: str) -> dict:

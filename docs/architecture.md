@@ -222,6 +222,8 @@ switchboard tries to **ping the caller's origin session** (`_notify_caller`):
 - The ping is a synthetic message with a `msg_spn…` id:
   `[mother-sphere] line@<to> replied to your message "<first 100 chars>":` + reply (up to 4000
   chars) + `(message <id> — the reply is recorded; continue the thread with ask_agent if needed)`.
+  If the reply has attachments and the caller is OpenCode, the ping is a `/prompt` with the files
+  attached natively; bridge callers get the files downloaded locally by the bridge.
 - Success sets `notified = 1` and publishes `notify.sent`; failure publishes `notify.failed`.
 - Without a caller session (CLI agents calling through MCP don't forward one) the reply is still
   recorded and visible in `agent_inbox` and `agent_thread`.
@@ -351,6 +353,17 @@ erDiagram
         text reply_text
         text error_code
         text error_text
+        text files_json             -- [{id, name, mime, size}]
+        text reply_files_json       -- [{id, name, mime, size}]
+    }
+    files {
+        text id PK                  -- file_ + 16 hex
+        text name
+        text mime
+        int size
+        text sha256
+        blob data
+        text created_at
     }
 ```
 
@@ -360,7 +373,17 @@ Notes:
   `(thread_id, created_at)`.
 - `messages` **is** the CDR table: one row per call with both the sent text and the reply text,
   timing, token usage, model, cost and error fields. `brief_message()` trims text/reply to 300
-  chars for list views; the full row is `GET /api/message/{id}`.
+  chars for list views; the full row is `GET /api/message/{id}`. `files_json` /
+  `reply_files_json` hold attachment metadata; the bytes live in the `files` table and are served
+  at `/api/files/{id}` (all in the same SQLite file, so the `data/` volume is the complete backup).
+- **Attachments flow:** a sender passes local paths to `ask_agent(files=[...])`; the switchboard
+  reads each file through the sender's OpenCode `/api/fs/read/*` API, stores it in `files`, and
+  delivers it with the message (OpenCode targets get a `/prompt` with native `data:` attachments;
+  bridge targets download it to `state_dir/files/<message_id>/` and get the local path in the
+  prompt). A receiving OpenCode agent calls `attach_file(path)` to add files to its in-flight
+  reply; bridge/CLI agents put `[[attach: /path]]` markers in their reply and the bridge uploads
+  them. Reply attachments are returned as `reply_files` in `ask_agent`, `agent_thread`,
+  `agent_inbox`, async notifications (native attachments to an OpenCode caller) and the dashboard.
 - `systems.plan_json` stores the harness's plan meters (OpenCode Go rolling/weekly/monthly usage)
   last fetched by registration or presence; `plan_at` is when.
 - `systems.harness` is `"opencode"` or `"bridge:<profile>"`; adapters are created/rebuilt lazily
@@ -430,32 +453,32 @@ flowchart TB
 
 | File | Lines | Responsibility |
 | --- | --- | --- |
-| `src/mother_sphere/app.py` | ~609 | FastAPI app factory, lifespan, every HTTP/SSE route, `MCPDispatcher` mounted at `/mcp`, `/hello`, `/skill`, `/bridge`, static serving |
-| `src/mother_sphere/conversation.py` | ~534 | Call engine: threads, delivery, `wait_reply`, settle watcher, caller notification, `ask`, transcripts, inbox, model listing/setting |
+| `src/mother_sphere/app.py` | ~659 | FastAPI app factory, lifespan, every HTTP/SSE route, `MCPDispatcher` mounted at `/mcp`, `/hello`, `/skill`, `/bridge`, static serving |
+| `src/mother_sphere/conversation.py` | ~706 | Call engine: threads, delivery, attachments, `wait_reply`, settle watcher, caller notification, `ask`, transcripts, inbox, model listing/setting |
 | `src/mother_sphere/registry.py` | ~266 | Directory: register/update (OpenCode + bridge), unregister, status, presence loop, adapter cache |
-| `src/mother_sphere/store.py` | ~564 | SQLite schema + CRUD, events, `stats()` aggregation (ASR/ACD/percentiles/routes/models/tokens) |
-| `src/mother_sphere/mcp_servers.py` | ~213 | `build_system_server(system_id, core)`: one `MCPServer` per line, 9 tools, lobby gate, `_meta` session extraction |
+| `src/mother_sphere/store.py` | ~632 | SQLite schema + CRUD, files/blobs, events, `stats()` aggregation (ASR/ACD/percentiles/routes/models/tokens) |
+| `src/mother_sphere/mcp_servers.py` | ~290 | `build_system_server(system_id, core)`: one `MCPServer` per line, 10 tools, lobby gate, `_meta` session extraction |
 | `src/mother_sphere/onboarding.py` | ~271 | Markdown `/hello` templates (OpenCode flow + bridge-harness flow) |
-| `src/mother_sphere/opencode_client.py` | ~143 | Async httpx client for one peer's OpenCode V2 API: auth, fault mapping, retries |
+| `src/mother_sphere/opencode_client.py` | ~207 | Async httpx client for one peer's OpenCode V2 API: auth, fault mapping, retries, prompt/files, fs read |
 | `src/mother_sphere/harnesses/base.py` | ~128 | `HarnessAdapter` ABC + `resolve_in_catalog` |
 | `src/mother_sphere/harnesses/opencode.py` | ~178 | OpenCode adapter: reply extraction (idle-gated), usage mapping, catalog normalization |
 | `src/mother_sphere/harnesses/bridge.py` | ~253 | Bridge adapter/hub: outbound queue, outcomes, long-poll, disconnect handling |
 | `src/mother_sphere/hub.py` | ~44 | Event bus + ring buffer + persistence sink |
-| `src/mother_sphere/config.py` | ~83 | `Settings` dataclass, env loading, seed loading |
+| `src/mother_sphere/config.py` | ~87 | `Settings` dataclass, env loading, seed loading |
 | `src/mother_sphere/errors.py` | ~17 | `SphereError` + `error_payload` |
 | `src/mother_sphere/static/viz.js` | ~675 | `SphereViz` — 3D viewport canvas engine |
-| `src/mother_sphere/static/app.js` | ~1265 | Dashboard logic: state, SSE, feed, KPIs, charts, modals, tooltips, model picker, canvas glue |
+| `src/mother_sphere/static/app.js` | ~1280 | Dashboard logic: state, SSE, feed, KPIs, charts, modals, tooltips, model picker, canvas glue |
 | `src/mother_sphere/static/index.html` / `style.css` | ~125 / ~350 | Single-page shell and theme |
-| `bridge/sphere_bridge.py` | ~1100 | Single-file stdlib bridge (Python 3.8+): loop, harness presets, `--install`/`--uninstall` |
-| `bridge/native/src/main.rs` | ~2200 | Zero-dependency Rust bridge (`sphere-bridge` 2.0.0): HTTP/1.1 client, JSON, parity + installers |
-| `skills/sphere/SKILL.md` | ~110 | Agent-facing skill: tools, etiquette, registration |
-| `tests/` | ~1250 | 38 pytest tests: in-process app, mock OpenCode peers, real bridge subprocess E2E |
+| `bridge/sphere_bridge.py` | ~1251 | Single-file stdlib bridge (Python 3.8+): loop, harness presets, attachment download/upload, `--install`/`--uninstall` |
+| `bridge/native/src/main.rs` | ~2505 | Zero-dependency Rust bridge (`sphere-bridge` 2.0.0): HTTP/1.1 client, JSON, parity + installers |
+| `skills/sphere/SKILL.md` | ~120 | Agent-facing skill: tools, attachments, etiquette, registration |
+| `tests/` | ~1400 | 43 pytest tests: in-process app, mock OpenCode peers, real bridge subprocess E2E |
 
 ---
 
 ## 12 · Configuration
 
-All tunables live in `config.Settings`. Only these seven are bound to environment variables in
+All tunables live in `config.Settings`. Only these eight are bound to environment variables in
 `load_settings()`:
 
 | Setting | Default | Environment variable | Meaning |
@@ -467,6 +490,7 @@ All tunables live in `config.Settings`. Only these seven are bound to environmen
 | `presence_interval` | `15.0` s | `MOTHER_SPHERE_PRESENCE_INTERVAL` | presence / plan-meter poll cadence |
 | `skill_path` | `skills/sphere/SKILL.md` | `MOTHER_SPHERE_SKILL_PATH` | file served at `/skill/SKILL.md` |
 | `timezone` | unset | `MOTHER_SPHERE_TIMEZONE` | IANA timezone for dashboard timestamps and day/hour stats (unset = browser local for display, UTC for stats) |
+| `max_file_bytes` | `20971520` (20 MB) | `MOTHER_SPHERE_MAX_FILE_BYTES` | per-attachment size limit (matches OpenCode's 20 MB attachment cap) |
 
 The remaining fields are constructor defaults (edit `Settings` or pass a `Settings(...)` instance
 to `create_app`):
@@ -509,5 +533,5 @@ The decisions that shaped the build (and why):
 | Deploy | Docker + compose, one process, SQLite volume | a single home server runs it; updates are `git push` through a post-receive hook |
 | Bridge lifetime | in-memory queues/outcomes (no persistence) | bridge lines re-register after a switchboard restart and the startup sweep fails stale rows; durable queues are backlog |
 
-Backlog items (not implemented): named threads, attachments, broadcast, replay, MCP-served skill
+Backlog items (not implemented): named threads, broadcast, replay, MCP-served skill
 extension, persisted bridge queues/outcomes, Antigravity native resume.

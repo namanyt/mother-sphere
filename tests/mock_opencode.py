@@ -32,6 +32,7 @@ class MockState:
         self.password = password
         self.version = version
         self.sessions: dict[str, dict] = {}
+        self.fs_files: dict[str, bytes] = {}
         self.reply_behavior: Callable[[dict], str] | None = None
         self.work_delay: float = 0.0
         self.received: list[dict] = []
@@ -68,7 +69,8 @@ class MockState:
         return s
 
     def default_reply(self, s: dict) -> str:
-        last = next((m["text"] for m in reversed(s["messages"]) if m.get("type") == "synthetic"), "")
+        last = next((m["text"] for m in reversed(s["messages"])
+                     if m.get("type") in ("synthetic", "user")), "")
         return f"ack: {last.splitlines()[-1] if last else ''}"
 
 
@@ -171,6 +173,33 @@ def create_mock_app(state: MockState) -> FastAPI:
         if turn is None or turn.done():
             s["_turn"] = asyncio.create_task(_run_turn(state, s))
         return {"data": {"id": msg_id}}
+
+    @app.post("/api/session/{sid}/prompt")
+    async def prompt(sid: str, request: Request):
+        s = state.sessions.get(sid)
+        if s is None:
+            return JSONResponse({"error": {"message": "session not found"}}, status_code=404)
+        body = await request.json()
+        msg_id = body.get("id") or ("msg_" + uuid.uuid4().hex[:12])
+        if any(m.get("id") == msg_id for m in s["messages"]):
+            return {"data": {"id": msg_id}}  # idempotent
+        state.received.append({"session": sid, **body})
+        s["messages"].append({
+            "id": msg_id, "type": "user", "text": body.get("text", ""),
+            "files": body.get("files") or [], "metadata": body.get("metadata") or {},
+            "time": {"created": _now()},
+        })
+        turn = s.get("_turn")
+        if turn is None or turn.done():
+            s["_turn"] = asyncio.create_task(_run_turn(state, s))
+        return {"data": {"id": msg_id}}
+
+    @app.get("/api/fs/read/{path:path}")
+    async def fs_read(path: str):
+        for key in (path, "/" + path.lstrip("/"), "/" + path):
+            if key in state.fs_files:
+                return Response(content=state.fs_files[key], media_type="application/octet-stream")
+        return JSONResponse({"error": {"message": f"file not found: {path}"}}, status_code=404)
 
     @app.get("/api/experimental/usage/limits")
     async def usage_limits():

@@ -100,7 +100,8 @@ Default `retries=2`, backoff `0.4 s · (attempt + 1)`. `info`, `list_models`, `d
 | --- | --- |
 | Health / identity | `GET /api/info` |
 | Create a session | `POST /api/session` `{title, metadata, model?}` → `data.id` |
-| Deliver a message | `POST /api/session/{id}/synthetic` `{id, text, description, metadata, delivery, resume:true}` |
+| Deliver a message | `POST /api/session/{id}/synthetic` `{id, text, description, metadata, delivery, resume:true}` (or `/prompt` `{id, text, files, metadata, delivery, resume:true}` when attachments are present) |
+| Read a file on the line | `GET /api/fs/read/{path}` (used to fetch `ask_agent(files=[...])` / `attach_file` attachments) |
 | Wait for idle | `POST /api/experimental/session/{id}/wait` (204; client timeout → `wait()` returns `False`) |
 | Read messages | `GET /api/session/{id}/message?order=desc&limit=N` |
 | Model catalog | `GET /api/model` → `data[]` |
@@ -159,7 +160,7 @@ Method mapping:
 | `health` | `line.connected()` else `peer_offline`; version = declared version or `bridge:<profile>` |
 | `usage_limits` | `None` (inherited) |
 | `create_session` | mints a server-side session id `brs_` + 14 hex; the bridge keys its harness-native conversation state by it |
-| `send` | requires `connected()`, enqueues `{session_id, message_id, text, description, metadata, delivery, enqueued_at}` |
+| `send` | requires `connected()`, enqueues `{session_id, message_id, text, description, metadata, delivery, enqueued_at}` plus `files: [{id, name, mime, size}]` when attachments are present |
 | `poll_reply` | pops the outcome for `message_id` from `line.outcomes`, else `{"kind":"none"}` |
 | `wait_for_activity` | waits on the condition until `message_id` is in `outcomes` or timeout |
 | `list_models` | copy of the catalog declared at registration |
@@ -187,9 +188,16 @@ selection as the `model` field of every inbox response and passes it to the CLI 
 
 ### Outcome normalization
 
-`make_outcome(body)` → `{"kind": "reply"|"error", "text", "usage"?, "model"?}` where
+`make_outcome(body)` → `{"kind": "reply"|"error", "text", "usage"?, "model"?, "files"?}` where
 `sanitize_usage` coerces `input`, `output`, `reasoning`, `cache_read`, `cache_write` to ints and
-`cost` to float.
+`cost` to float. `files` is a list of file ids uploaded by the bridge from `[[attach: /path]]`
+markers in the reply.
+
+**Attachments on bridge lines.** Incoming work items carry `files: [{id, name, mime, size}]`; the
+bridge downloads each from `GET /api/files/{id}` into `<state_dir>/files/<message_id>/<name>` and
+appends the local paths to the prompt text. For replies, the bridge strips
+`[[attach: /path/on/the/machine]]` markers, uploads each file with `POST /api/files`, and includes
+the returned ids in the turn outcome (`files`). Both the Python and Rust bridges implement this.
 
 ---
 

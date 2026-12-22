@@ -71,6 +71,7 @@ Defaults: DB `data/mother-sphere.db`, seed `config/lines.json` (ignored when mis
 | `MOTHER_SPHERE_PRESENCE_INTERVAL` | `15.0` | presence / plan-meter poll interval (seconds) |
 | `MOTHER_SPHERE_SKILL_PATH` | `skills/sphere/SKILL.md` | file served at `/skill/SKILL.md` |
 | `MOTHER_SPHERE_TIMEZONE` | unset | IANA timezone (e.g. `Asia/Kolkata`) for dashboard timestamps and day/hour stats; unset = browser local time for display, UTC for stats |
+| `MOTHER_SPHERE_MAX_FILE_BYTES` | `20971520` (20 MB) | per-attachment size limit for `ask_agent(files=…)` / `POST /api/files` |
 
 Other tunables (`max_depth`, `burst_limit`, `burst_window_s`, `settle_timeout_s`,
 `default_timeout_s`, `max_timeout_s`, `http_timeout`, `notify_async`) are `Settings` dataclass
@@ -103,7 +104,8 @@ Each entry also accepts `"password"` directly (prefer `password_env`). Seeded sy
 ## 3 · Data & backups
 
 - Everything persistent is one SQLite file (`mother-sphere.db`, WAL mode — expect `-wal` and
-  `-shm` sidecars while running). Table layout and retention rules: [architecture §9](architecture.md#9--data-model).
+  `-shm` sidecars while running). Attachments live in the `files` table as BLOBs, so the same
+  file is the complete backup. Table layout and retention rules: [architecture §9](architecture.md#9--data-model).
 - **Back up** by copying the database with SQLite's online backup or stopping the container
   first: `docker compose stop mother-sphere && cp data/mother-sphere.db data/mother-sphere.db.bak && docker compose start mother-sphere`
   (or `sqlite3 data/mother-sphere.db ".backup data/mother-sphere.db.bak"` inside a container with

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import mimetypes
 import time
 import uuid
 from datetime import datetime, timezone
@@ -21,6 +23,29 @@ def _new_thread_id() -> str:
     return "spcth_" + uuid.uuid4().hex[:12]
 
 
+def _basename(path: str) -> str:
+    """Filename from a POSIX or Windows path."""
+    name = str(path).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return name or "file"
+
+
+def _attachments(raw) -> list[dict]:
+    """Decode an attachment JSON column (list of metadata dicts) tolerantly."""
+    if isinstance(raw, list):
+        items = raw
+    else:
+        try:
+            items = json.loads(raw or "[]")
+        except Exception:
+            items = []
+    return [f for f in items if isinstance(f, dict) and f.get("id")] if isinstance(items, list) else []
+
+
+def _file_meta(f: dict) -> dict:
+    """The small metadata subset stored on message rows."""
+    return {k: f[k] for k in ("id", "name", "mime", "size") if k in f}
+
+
 class Conversation:
     """The call engine: threads, delivery, reply correlation, waiting, async settle and guardrails.
 
@@ -31,6 +56,7 @@ class Conversation:
         default_timeout_s: int = 600, max_timeout_s: int = 3600,
         max_depth: int = 3, burst_window_s: float = 120.0, burst_limit: int = 20,
         settle_timeout_s: int = 1800, notify_async: bool = True,
+        max_file_bytes: int = 20 * 1024 * 1024,
     ):
         self.store = store
         self.hub = hub
@@ -42,6 +68,8 @@ class Conversation:
         self.burst_limit = burst_limit
         self.settle_timeout_s = settle_timeout_s
         self.notify_async = notify_async
+        self.max_file_bytes = max_file_bytes
+        self.max_files_per_message = 10
         # waiter_system -> {target_system, ...}: refuse calls back into an agent that is waiting on you
         self._waiting: dict[str, set[str]] = {}
         # pair_key -> [monotonic timestamps] for the burst circuit breaker
@@ -98,10 +126,45 @@ class Conversation:
         self.hub.publish("thread.session_created", thread_id=thread["id"], system=system_id, session_id=sid)
         return sid
 
+    # -- file attachments ----------------------------------------------------
+    async def _read_line_file(self, system_id: str, path: str) -> dict:
+        """Read one file from a line's machine, store it, and return metadata + bytes."""
+        system = self.registry.get(system_id)
+        if not system:
+            raise SphereError("unknown_system", f"no agent registered for '{system_id}'")
+        adapter = self.registry.adapter_for(system)
+        data = await adapter.read_file(path, max_bytes=self.max_file_bytes)
+        name = _basename(path)
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        meta = self.store.insert_file(name, mime, data, utcnow())
+        return {**meta, "data": data}
+
+    def _files_with_data(self, meta_list: list[dict]) -> list[dict]:
+        """Load stored bytes for a list of attachment metadata dicts."""
+        out: list[dict] = []
+        for meta in meta_list:
+            row = self.store.get_file(str(meta.get("id")))
+            if row is not None:
+                out.append({**_file_meta(meta), "data": row["data"]})
+        return out
+
+    def _reply_files_from_outcome(self, outcome: dict) -> list[dict]:
+        """Resolve file ids carried by a bridge turn outcome into metadata dicts."""
+        raw = outcome.get("files")
+        if not isinstance(raw, list):
+            return []
+        ids: list[str] = []
+        for f in raw:
+            if isinstance(f, str) and f:
+                ids.append(f)
+            elif isinstance(f, dict) and f.get("id"):
+                ids.append(str(f["id"]))
+        return [_file_meta(m) for m in self.store.get_files_meta(ids)]
+
     # -- delivery ----------------------------------------------------------
     async def deliver(
         self, from_sys: str, to_sys: str, text: str, delivery: str = "steer", *,
-        depth: int = 0, caller_session: str | None = None,
+        depth: int = 0, caller_session: str | None = None, files: list[dict] | None = None,
     ) -> dict:
         """Deliver a message into the target's thread session. Returns the message record (CDR)."""
         thread = self.ensure_thread(from_sys, to_sys)
@@ -111,19 +174,21 @@ class Conversation:
         t0 = time.monotonic()
         msg_id = _new_msg_id()
         now = utcnow()
+        file_meta = [_file_meta(f) for f in (files or [])]
         self.store.insert_message({
             "id": msg_id, "thread_id": thread["id"], "from_sys": from_sys, "to_sys": to_sys,
             "text": text, "delivery": delivery, "state": "created", "created_at": now,
-            "depth": depth, "caller_session": caller_session,
+            "depth": depth, "caller_session": caller_session, "files": file_meta,
         })
         self.hub.publish(
             "message.sent", message_id=msg_id, thread_id=thread["id"],
             from_sys=from_sys, to_sys=to_sys, preview=text[:120], depth=depth,
+            files=len(file_meta),
         )
 
         adapter = self.registry.adapter_for(target)
         hdr = f"[line@{from_sys} → you]" + (f" · depth {depth}/{self.max_depth}" if depth else "")
-        formatted = f"{hdr}\n{text}"
+        formatted = f"{hdr}\n{text}" if text else hdr
         meta = {"mother_sphere": {"message_id": msg_id, "thread_id": thread["id"], "from": from_sys, "to": to_sys}}
         sid: str | None = None
         try:
@@ -133,6 +198,7 @@ class Conversation:
                     await adapter.send(
                         sid, message_id=msg_id, text=formatted,
                         description=f"line@{from_sys} → you", metadata=meta, delivery=delivery,
+                        files=files or None,
                     )
                     break
                 except SphereError as e:
@@ -214,15 +280,21 @@ class Conversation:
             if outcome["kind"] == "reply":
                 text = outcome["text"]
                 latency = self._latency_ms(msg)
-                self.store.update_message(
-                    msg["id"], state="answered", answered_at=utcnow(),
+                fields: dict = dict(
+                    state="answered", answered_at=utcnow(),
                     latency_ms=latency, reply_text=text, **self._usage_fields(outcome),
                 )
+                outcome_files = self._reply_files_from_outcome(outcome)
+                if outcome_files:
+                    fields["reply_files_json"] = json.dumps(outcome_files, ensure_ascii=False)
+                self.store.update_message(msg["id"], **fields)
+                row = self.store.get_message(msg["id"]) or {}
+                reply_files = _attachments(row.get("reply_files_json"))
                 self.hub.publish(
                     "message.reply", message_id=msg["id"], from_sys=msg["from_sys"], to_sys=msg["to_sys"],
-                    latency_ms=latency, reply_preview=text[:160],
+                    latency_ms=latency, reply_preview=text[:160], files=len(reply_files),
                 )
-                return {"state": "answered", "text": text, "latency_ms": latency}
+                return {"state": "answered", "text": text, "latency_ms": latency, "reply_files": reply_files}
             if outcome["kind"] == "error":
                 return self._fail(msg["id"], "turn_failed", outcome["text"])
             remaining = deadline - time.monotonic()
@@ -272,15 +344,21 @@ class Conversation:
                 if outcome["kind"] == "reply":
                     text = outcome["text"]
                     latency = self._latency_ms(msg)
-                    self.store.update_message(
-                        mid, state="answered", answered_at=utcnow(), latency_ms=latency,
+                    fields: dict = dict(
+                        state="answered", answered_at=utcnow(), latency_ms=latency,
                         reply_text=text, async_reply=1, **self._usage_fields(outcome),
                     )
+                    outcome_files = self._reply_files_from_outcome(outcome)
+                    if outcome_files:
+                        fields["reply_files_json"] = json.dumps(outcome_files, ensure_ascii=False)
+                    self.store.update_message(mid, **fields)
+                    row = self.store.get_message(mid) or {}
+                    reply_files = _attachments(row.get("reply_files_json"))
                     self.hub.publish(
                         "message.reply", message_id=mid, from_sys=msg["from_sys"], to_sys=msg["to_sys"],
-                        latency_ms=latency, reply_preview=text[:160], delayed=True,
+                        latency_ms=latency, reply_preview=text[:160], delayed=True, files=len(reply_files),
                     )
-                    await self._notify_caller(msg, text)
+                    await self._notify_caller(msg, text, reply_files)
                     return
                 if outcome["kind"] == "error":
                     self.store.update_message(mid, async_reply=1)
@@ -302,7 +380,7 @@ class Conversation:
             except Exception:
                 pass
 
-    async def _notify_caller(self, msg: dict, text: str) -> bool:
+    async def _notify_caller(self, msg: dict, text: str, reply_files: list[dict] | None = None) -> bool:
         """Push a late reply into the caller's origin session (synthetic notification)."""
         if not self.notify_async:
             return False
@@ -320,12 +398,13 @@ class Conversation:
             f"(message {msg['id']} — the reply is recorded; continue the thread with ask_agent if needed)"
         )
         note_id = "msg_spn" + str(msg["id"])[-20:]
+        files = self._files_with_data(reply_files or [])
         try:
             await adapter.send(
                 caller_session, message_id=note_id, text=note,
                 description=f"line@{msg['to_sys']} replied",
                 metadata={"mother_sphere": {"kind": "reply_notify", "message_id": msg["id"]}},
-                delivery="steer",
+                delivery="steer", files=files or None,
             )
         except SphereError as e:
             self.hub.publish("notify.failed", message_id=msg["id"], error=e.code)
@@ -385,17 +464,25 @@ class Conversation:
     async def ask(
         self, from_sys: str, to_sys: str, message: str, *,
         wait: bool = True, timeout_s: int | None = None, delivery: str = "steer",
-        caller_session: str | None = None,
+        caller_session: str | None = None, files: list[str] | None = None,
     ) -> dict:
         """Caller-facing ask: validate input, check the guardrails, deliver the message and
         optionally wait for its reply (see docs/architecture.md §3 and docs/protocol.md §1).
 
-        Returns the MCP result dict (ok/state/reply/... or ok:false + error code).
+        `files` are local paths on the caller's machine (read through its OpenCode fs API) to
+        attach to the outgoing message. Returns the MCP result dict (ok/state/reply/...).
         """
         if from_sys == to_sys:
             return {"ok": False, "error": "self_message", "detail": "you cannot message yourself over mother-sphere"}
+        paths = [str(p).strip() for p in (files or []) if str(p).strip()]
         if not message or not message.strip():
-            return {"ok": False, "error": "bad_message", "detail": "message must not be empty"}
+            if not paths:
+                return {"ok": False, "error": "bad_message", "detail": "message must not be empty"}
+        if len(paths) > self.max_files_per_message:
+            return {
+                "ok": False, "error": "too_many_files",
+                "detail": f"at most {self.max_files_per_message} files per message",
+            }
         if delivery not in ("steer", "queue"):
             return {"ok": False, "error": "bad_delivery", "detail": "delivery must be 'steer' or 'queue'"}
         if not self.registry.get(to_sys):
@@ -424,8 +511,17 @@ class Conversation:
                 "detail": f"line@{to_sys} is waiting on your reply right now — answer directly in your turn instead of messaging back.",
             }
 
+        attachments: list[dict] = []
+        for path in paths:
+            try:
+                attachments.append(await self._read_line_file(from_sys, path))
+            except SphereError as e:
+                return {"ok": False, "error": e.code, "detail": e.detail}
+        sent_files = [_file_meta(f) for f in attachments]
+
         msg = await self.deliver(
-            from_sys, to_sys, message.strip(), delivery, depth=depth, caller_session=caller_session,
+            from_sys, to_sys, (message or "").strip(), delivery, depth=depth,
+            caller_session=caller_session, files=attachments,
         )
         if msg["state"] == "failed":
             return {
@@ -434,10 +530,13 @@ class Conversation:
             }
         if not wait:
             self._ensure_settler(msg)
-            return {
+            res = {
                 "ok": True, "state": "delivered", "system": to_sys, "message_id": msg["id"],
                 "detail": "delivered — the reply will be recorded and sent to you as a notification / in agent_inbox.",
             }
+            if sent_files:
+                res["files"] = sent_files
+            return res
 
         self._waiting_add(from_sys, to_sys)
         try:
@@ -446,21 +545,61 @@ class Conversation:
             self._waiting_remove(from_sys, to_sys)
 
         if out["state"] == "answered":
-            return {
+            res = {
                 "ok": True, "state": "answered", "system": to_sys, "message_id": msg["id"],
                 "reply": out["text"], "latency_ms": out.get("latency_ms"),
             }
+            if sent_files:
+                res["files"] = sent_files
+            if out.get("reply_files"):
+                res["reply_files"] = out["reply_files"]
+            return res
         if out["state"] == "awaiting":
             self._ensure_settler(self.store.get_message(msg["id"]) or msg)
-            return {
+            res = {
                 "ok": True, "state": "awaiting", "system": to_sys, "message_id": msg["id"],
                 "detail": f"No reply within {timeout}s — the message is delivered and line@{to_sys} may still be working. "
                           f"Don't resend; you will be notified when the reply lands (or check agent_thread later).",
             }
+            if sent_files:
+                res["files"] = sent_files
+            return res
         return {
             "ok": False, "error": out.get("error_code") or "turn_failed",
             "detail": out.get("error_text") or "", "message_id": msg["id"],
         }
+
+    async def attach_file(
+        self, system_id: str, path: str, *, caller_session: str | None = None,
+        message_id: str | None = None,
+    ) -> dict:
+        """Attach a file on system_id's machine to the reply of its pending incoming message."""
+        msg = None
+        if message_id:
+            msg = self.store.get_message(str(message_id).strip())
+            if msg is None or msg.get("to_sys") != system_id:
+                return {"ok": False, "error": "unknown_message", "detail": f"no message '{message_id}' waiting on {system_id}"}
+            if msg.get("state") not in ("delivered", "awaiting"):
+                return {"ok": False, "error": "no_pending_message", "detail": f"message '{message_id}' is not waiting for a reply"}
+        elif caller_session:
+            msg = self.store.find_pending_message(system_id, caller_session)
+            if msg is None:
+                return {
+                    "ok": False, "error": "no_pending_message",
+                    "detail": "no delivered message is waiting for your reply in this session — "
+                              "use ask_agent(files=[...]) to send a new message with files instead",
+                }
+        else:
+            return {"ok": False, "error": "no_session", "detail": "caller session unavailable — pass message_id"}
+        try:
+            f = await self._read_line_file(system_id, path)
+        except SphereError as e:
+            return {"ok": False, "error": e.code, "detail": e.detail}
+        meta = _file_meta(f)
+        existing = _attachments(msg.get("reply_files_json"))
+        existing.append(meta)
+        self.store.update_message(msg["id"], reply_files_json=json.dumps(existing, ensure_ascii=False))
+        return {"ok": True, "message_id": msg["id"], "file": meta}
 
     # -- transcripts & inbox -------------------------------------------------
     def thread_transcript(self, viewer: str, other: str, limit: int = 20) -> list[dict]:
@@ -479,6 +618,8 @@ class Conversation:
                 "delayed": bool(m.get("async_reply")),
                 "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
                 "cost_usd": m.get("cost_usd"), "model": m.get("model"),
+                "files": _attachments(m.get("files_json")),
+                "reply_files": _attachments(m.get("reply_files_json")),
             })
         return out
 
@@ -491,6 +632,8 @@ class Conversation:
                 "reply": m.get("reply_text"), "state": m["state"],
                 "answered_at": m.get("answered_at"), "latency_ms": m.get("latency_ms"),
                 "notified": bool(m.get("notified")),
+                "files": _attachments(m.get("files_json")),
+                "reply_files": _attachments(m.get("reply_files_json")),
             })
         return out
 

@@ -373,6 +373,41 @@ fn tail_chars(s: &str, n: usize) -> String {
     }
 }
 
+/// Safe basename for local attachment downloads (no path separators or traversal).
+fn safe_name(name: &str) -> String {
+    let normalized = name.replace('\\', "/");
+    let base = normalized.rsplit('/').next().unwrap_or("file");
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ') { c } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == ' ' || c == '.').to_string();
+    if trimmed.is_empty() { "file".into() } else { trimmed.chars().take(120).collect() }
+}
+
+/// Best-effort MIME type from a filename extension.
+fn mime_for(name: &str) -> String {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        _ => "application/octet-stream",
+    };
+    mime.to_string()
+}
+
 /// UTC time of day as `HH:MM:SS`.
 fn now_hms() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -478,11 +513,14 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Hand-rolled HTTP/1.1 request over `TcpStream` (`Connection: close`); returns `(status, body)`.
+/// Hand-rolled HTTP/1.1 request over `TcpStream` (`Connection: close`); returns `(status, body bytes)`.
 ///
 /// Tries every resolved address, enforces read/write timeouts and decodes chunked or
 /// `Content-Length` bodies.
-fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
+fn http_request_raw(
+    url: &Url, method: &str, path: &str, payload: Option<&[u8]>,
+    content_type: Option<&str>, timeout: Duration,
+) -> Result<(u16, Vec<u8>), String> {
     let addr_str = format!("{}:{}", url.host, url.port);
     let addrs: Vec<_> = addr_str
         .to_socket_addrs()
@@ -507,17 +545,19 @@ fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, time
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut req = format!(
-        "{method} {}{path} HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nUser-Agent: sphere-bridge-rs/{VERSION}\r\nConnection: close\r\n",
+        "{method} {}{path} HTTP/1.1\r\nHost: {}:{}\r\nAccept: */*\r\nUser-Agent: sphere-bridge-rs/{VERSION}\r\nConnection: close\r\n",
         url.base, url.host, url.port
     );
-    let body_bytes = payload.unwrap_or("");
+    let body_bytes = payload.unwrap_or(&[]);
+    if let Some(ct) = content_type {
+        req.push_str(&format!("Content-Type: {ct}\r\n"));
+    }
     if payload.is_some() {
-        req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
     }
     req.push_str("\r\n");
     let mut bytes = req.into_bytes();
-    bytes.extend_from_slice(body_bytes.as_bytes());
+    bytes.extend_from_slice(body_bytes);
     stream.write_all(&bytes).map_err(|e| format!("write: {e}"))?;
     let mut raw = Vec::new();
     let mut buf = [0u8; 8192];
@@ -561,7 +601,24 @@ fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, time
             body.truncate(n);
         }
     }
-    Ok((status, String::from_utf8_lossy(&body).to_string()))
+    Ok((status, body))
+}
+
+/// JSON HTTP helper over `http_request_raw`.
+fn http_request(url: &Url, method: &str, path: &str, payload: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
+    let ct = if payload.is_some() { Some("application/json") } else { None };
+    let (st, body) = http_request_raw(url, method, path, payload.map(|s| s.as_bytes()), ct, timeout)?;
+    Ok((st, String::from_utf8_lossy(&body).to_string()))
+}
+
+/// Binary GET helper for attachment downloads.
+fn http_get_bytes(url: &Url, path: &str, timeout: Duration) -> Result<(u16, Vec<u8>), String> {
+    http_request_raw(url, "GET", path, None, None, timeout)
+}
+
+/// Raw-body POST helper for attachment uploads.
+fn http_post_bytes(url: &Url, path: &str, data: &[u8], timeout: Duration) -> Result<(u16, Vec<u8>), String> {
+    http_request_raw(url, "POST", path, Some(data), Some("application/octet-stream"), timeout)
 }
 
 /// Best-effort local hostname (`COMPUTERNAME`, `HOSTNAME` or `/etc/hostname`).
@@ -1087,6 +1144,143 @@ impl Bridge {
         }
     }
 
+    // -- file attachments --------------------------------------------------------
+    /// Download message attachments into `<state_dir>/files/<message_id>/` and return local paths.
+    fn download_files(&self, message_id: &str, files: &[J]) -> Vec<String> {
+        let dir = self.state_dir.join("files").join(safe_name(message_id));
+        let mut paths = Vec::new();
+        for f in files {
+            let fid = match f.get("id").and_then(|v| v.as_str()) {
+                Some(v) if !v.is_empty() => v,
+                _ => continue,
+            };
+            let name = safe_name(f.get("name").and_then(|v| v.as_str()).unwrap_or(fid));
+            let api = format!("/api/files/{}", urlencode(fid));
+            match http_get_bytes(&self.url, &api, Duration::from_secs(60)) {
+                Ok((200, data)) => {
+                    if let Err(e) = fs::create_dir_all(&dir) {
+                        self.log(&format!("could not create attachment dir: {e}"));
+                        continue;
+                    }
+                    let mut target = dir.join(&name);
+                    if target.exists() {
+                        let n = fs::read_dir(&dir).map(|it| it.count()).unwrap_or(0);
+                        target = dir.join(format!("{}-{}", n, name));
+                    }
+                    if let Err(e) = fs::write(&target, &data) {
+                        self.log(&format!("could not save attachment {}: {e}", target.display()));
+                        continue;
+                    }
+                    self.vlog(&format!("attachment {} -> {} ({} bytes)", name, target.display(), data.len()));
+                    paths.push(target.to_string_lossy().to_string());
+                }
+                Ok((st, _)) => self.log(&format!("could not download attachment {} (HTTP {})", name, st)),
+                Err(e) => self.log(&format!("could not download attachment {}: {}", name, e)),
+            }
+        }
+        paths
+    }
+
+    /// Append downloaded local attachment paths to the prompt text.
+    fn with_attachments(&self, message_id: &str, text: &str, files: &[J]) -> String {
+        let paths = self.download_files(message_id, files);
+        if paths.is_empty() {
+            return text.to_string();
+        }
+        let block = format!(
+            "Attached files (saved locally):\n{}",
+            paths.iter().map(|p| format!("- {}", p)).collect::<Vec<_>>().join("\n")
+        );
+        if text.is_empty() { block } else { format!("{}\n\n{}", text, block) }
+    }
+
+    /// Upload one local file to the switchboard; returns its file id or None.
+    fn upload_file(&self, path: &str) -> Option<String> {
+        let p = expand_home(path.trim());
+        let data = match fs::read(&p) {
+            Ok(d) => d,
+            Err(e) => {
+                self.log(&format!("could not read attachment {}: {}", path, e));
+                return None;
+            }
+        };
+        let name = safe_name(p.file_name().and_then(|s| s.to_str()).unwrap_or("file"));
+        let mime = mime_for(&name);
+        let api = format!("/api/files?name={}&mime={}", urlencode(&name), urlencode(&mime));
+        match http_post_bytes(&self.url, &api, &data, Duration::from_secs(60)) {
+            Ok((200, body)) => {
+                let s = String::from_utf8_lossy(&body);
+                match parse_json(&s) {
+                    Ok(v) => {
+                        let fid = v.get("file").and_then(|f| f.get("id")).and_then(|i| i.as_str()).map(|s| s.to_string());
+                        if let Some(id) = &fid {
+                            self.vlog(&format!("attached {} -> {}", name, id));
+                        } else {
+                            self.log(&format!("upload rejected for {}: {}", path, short(&s, 160)));
+                        }
+                        fid
+                    }
+                    Err(e) => {
+                        self.log(&format!("upload response parse error: {}", e));
+                        None
+                    }
+                }
+            }
+            Ok((st, body)) => {
+                self.log(&format!(
+                    "upload rejected for {} (HTTP {}): {}",
+                    path, st, short(&String::from_utf8_lossy(&body), 160)
+                ));
+                None
+            }
+            Err(e) => {
+                self.log(&format!("could not upload attachment {}: {}", path, e));
+                None
+            }
+        }
+    }
+
+    /// Strip `[[attach: /path]]` markers from a reply and upload each referenced file.
+    fn extract_attachments(&self, text: &str) -> (String, Vec<String>) {
+        let mut out = String::new();
+        let mut rest = text;
+        let mut ids = Vec::new();
+        while let Some(start) = rest.find("[[attach:") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + "[[attach:".len()..];
+            if let Some(end) = after.find("]]") {
+                let path = after[..end].trim();
+                if let Some(fid) = self.upload_file(path) {
+                    ids.push(fid);
+                }
+                rest = &after[end + 2..];
+            } else {
+                out.push_str(&rest[start..]);
+                rest = "";
+                break;
+            }
+        }
+        out.push_str(rest);
+        if out != text {
+            let mut cleaned = String::new();
+            let mut blank = 0;
+            for line in out.lines() {
+                let trimmed_end = line.trim_end();
+                if trimmed_end.is_empty() {
+                    blank += 1;
+                } else {
+                    blank = 0;
+                }
+                if blank <= 2 {
+                    cleaned.push_str(trimmed_end);
+                    cleaned.push('\n');
+                }
+            }
+            out = cleaned.trim().to_string();
+        }
+        (out, ids)
+    }
+
     // -- executable resolution --------------------------------------------------------------
     /// The harness executable for the preset (`--bin` overrides codex/agy; custom uses argv[0]).
     fn exe_for_profile(&self) -> String {
@@ -1488,7 +1682,12 @@ impl Bridge {
     fn handle_item(&mut self, item: &J, line_model: Option<&str>) {
         let session_id = item.get("session_id").and_then(|v| v.as_str()).unwrap_or("default").to_string();
         let message_id = item.get("message_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let mut text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if let Some(files) = item.get("files").and_then(|v| v.as_arr()) {
+            if !files.is_empty() {
+                text = self.with_attachments(&message_id, &text, files);
+            }
+        }
         let sender = item
             .get("metadata")
             .and_then(|m| m.get("mother_sphere"))
@@ -1498,10 +1697,16 @@ impl Bridge {
             .to_string();
         self.log(&format!("<- {}: {}", sender, short(&text, 90)));
         let t0 = Instant::now();
-        let out = match self.run_harness(&session_id, &text, line_model) {
+        let mut out = match self.run_harness(&session_id, &text, line_model) {
             Ok(o) => o,
             Err(e) => ReplyOut { kind: "error".into(), text: e, usage: None, model: None },
         };
+        let mut attached_ids: Vec<String> = Vec::new();
+        if out.kind == "reply" {
+            let (clean, ids) = self.extract_attachments(&out.text);
+            out.text = clean;
+            attached_ids = ids;
+        }
         let dt = t0.elapsed().as_secs_f64();
         if out.kind == "reply" {
             self.log(&format!("-> reply in {:.1}s ({} chars)", dt, out.text.chars().count()));
@@ -1529,6 +1734,9 @@ impl Bridge {
             }
             if let Some(m) = &out.model {
                 fields.push(("model".into(), J::Str(m.clone())));
+            }
+            if !attached_ids.is_empty() {
+                fields.push(("files".into(), J::Arr(attached_ids.iter().cloned().map(J::Str).collect())));
             }
         }
         self.post_outcome(&session_id, &J::Obj(fields));

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from mcp.server.mcpserver import Context, MCPServer
 
@@ -46,16 +47,50 @@ def _caller_session(ctx: "Context | None") -> str | None:
     return None
 
 
+def _base_url(ctx: "Context | None") -> str:
+    """Best-effort public base URL of this switchboard from the MCP request."""
+    if ctx is None:
+        return ""
+    try:
+        req = getattr(ctx.request_context, "request", None)
+        base = getattr(req, "base_url", None)
+        if base:
+            return str(base).rstrip("/")
+        hdrs = getattr(req, "headers", None) or {}
+        host = hdrs.get("host") or hdrs.get("Host")
+        if host:
+            scheme = str(hdrs.get("x-forwarded-proto") or "http").split(",")[0].strip() or "http"
+            return f"{scheme}://{host}"
+    except Exception:
+        pass
+    return ""
+
+
+def _with_file_urls(items: list[dict] | None, base: str) -> list[dict]:
+    """Add a downloadable `url` to each attachment metadata dict."""
+    out = []
+    for f in items or []:
+        if not isinstance(f, dict) or not f.get("id"):
+            continue
+        g = dict(f)
+        if not g.get("url"):
+            fid = quote(str(g["id"]))
+            g["url"] = f"{base}/api/files/{fid}" if base else f"/api/files/{fid}"
+        out.append(g)
+    return out
+
+
 def build_system_server(system_id: str, core: "Core") -> MCPServer:
-    """Build the MCP server for one line: nine tools bound to system_id (docs/protocol.md §1)."""
+    """Build the MCP server for one line: the tools bound to system_id (docs/protocol.md §1)."""
     server = MCPServer(
         name=f"sphere-{system_id}",
         instructions=(
             f"You are connected to Mother Sphere as the line for system '{system_id}'. "
             "If you are not registered yet, call register_self first (introduce yourself). "
             "After that: list_agents shows the other agents, ask_agent messages one of them like a "
-            "colleague (it waits for their reply), agent_thread shows your conversation history, "
-            "agent_inbox shows replies that arrived asynchronously."
+            "colleague (it waits for their reply; pass files=[local paths] to attach files), "
+            "attach_file attaches a local file to the reply you are writing, agent_thread shows "
+            "your conversation history, agent_inbox shows replies that arrived asynchronously."
         ),
     )
 
@@ -114,36 +149,65 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
     @server.tool(
         description=(
             "Send a message to the agent on another system (ask a question, request work/research, or keep "
-            "a conversation going). By default blocks and returns their reply text. wait=false returns "
-            "right after delivery — the reply lands later as a notification (or in agent_inbox). "
-            "delivery='steer' reaches them before their next step even mid-work; 'queue' waits until "
-            "their current turn finishes. If a wait times out the peer is still working: you'll be "
-            "notified when the reply arrives (don't resend)."
+            "a conversation going). By default blocks and returns their reply text. Pass files=[local paths] "
+            "to attach files from your machine; the target receives them as attachments (OpenCode) or saved "
+            "local paths (bridge). wait=false returns right after delivery — the reply lands later as a "
+            "notification (or in agent_inbox). delivery='steer' reaches them before their next step even "
+            "mid-work; 'queue' waits until their current turn finishes. If a wait times out the peer is still "
+            "working: you'll be notified when the reply arrives (don't resend)."
         )
     )
     async def ask_agent(
-        ctx: Context, system: str, message: str, wait: bool = True, timeout_s: int = 600,
-        delivery: str = "steer",
+        ctx: Context, system: str, message: str = "", wait: bool = True, timeout_s: int = 600,
+        delivery: str = "steer", files: list[str] | None = None,
     ) -> str:
         try:
             _gate(core, system_id)
             res = await core.conv.ask(
                 system_id, (system or "").strip().lower(), message,
                 wait=wait, timeout_s=timeout_s, delivery=delivery,
-                caller_session=_caller_session(ctx),
+                caller_session=_caller_session(ctx), files=files,
             )
+            base = _base_url(ctx)
+            for key in ("files", "reply_files"):
+                if res.get(key):
+                    res[key] = _with_file_urls(res[key], base)
             return json.dumps(res, ensure_ascii=False)
         except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
-        description="Read the recent conversation (messages + replies) between you and the agent on another system."
+        description=(
+            "Attach a file from your machine to the reply you are currently writing to an incoming "
+            "message. Call this during your turn before replying; the file is delivered to the sender "
+            "with your reply (OpenCode attachment or bridge local path). Defaults to the newest pending "
+            "message in this session; pass message_id to target a specific one."
+        )
     )
-    async def agent_thread(system: str, limit: int = 20) -> str:
+    async def attach_file(ctx: Context, path: str, message_id: str | None = None) -> str:
+        try:
+            _gate(core, system_id)
+            res = await core.conv.attach_file(
+                system_id, path, caller_session=_caller_session(ctx), message_id=message_id,
+            )
+            if res.get("ok") and res.get("file"):
+                res["file"] = _with_file_urls([res["file"]], _base_url(ctx))[0]
+            return json.dumps(res, ensure_ascii=False)
+        except SphereError as e:
+            return json.dumps(error_payload(e), ensure_ascii=False)
+
+    @server.tool(
+        description="Read the recent conversation (messages + replies + attachments) between you and the agent on another system."
+    )
+    async def agent_thread(ctx: Context, system: str, limit: int = 20) -> str:
         try:
             _gate(core, system_id)
             other = (system or "").strip().lower()
             rows = core.conv.thread_transcript(system_id, other, limit=limit)
+            base = _base_url(ctx)
+            for r in rows:
+                r["files"] = _with_file_urls(r.get("files"), base)
+                r["reply_files"] = _with_file_urls(r.get("reply_files"), base)
             return json.dumps({"ok": True, "system": other, "messages": rows}, ensure_ascii=False)
         except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
@@ -151,10 +215,14 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
     @server.tool(
         description="Replies to your messages that arrived asynchronously — after a wait=false send or after a wait timed out."
     )
-    async def agent_inbox(limit: int = 20) -> str:
+    async def agent_inbox(ctx: Context, limit: int = 20) -> str:
         try:
             _gate(core, system_id)
             items = core.conv.inbox(system_id, limit=limit)
+            base = _base_url(ctx)
+            for it in items:
+                it["files"] = _with_file_urls(it.get("files"), base)
+                it["reply_files"] = _with_file_urls(it.get("reply_files"), base)
             return json.dumps({"ok": True, "inbox": items}, ensure_ascii=False)
         except SphereError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
