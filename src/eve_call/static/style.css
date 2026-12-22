@@ -163,7 +163,7 @@ body {
 .rs.bad, .rs.bad b { color: var(--bad); }
 
 /* charts row */
-.charts { flex: none; display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; padding: 10px 14px 12px; border-top: 1px solid var(--border-soft); }
+.charts { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 10px 14px 12px; border-top: 1px solid var(--border-soft); }
 .chart { min-width: 0; }
 .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
 .chart-title { font-size: 12px; font-weight: 600; color: #cfddea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
