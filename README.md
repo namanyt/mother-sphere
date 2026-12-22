@@ -1,8 +1,17 @@
 # Mother Sphere
 
+[![CI](https://github.com/namanyt/mother-sphere/actions/workflows/ci.yml/badge.svg)](https://github.com/namanyt/mother-sphere/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 > Project codename / repo / Python package: `eve-call` → `eve_call`. **Mother Sphere** is the switchboard's face (MCP server name `sphere`).
 
 **Harness-agnostic** cross-instance meta-harness for Eve instances — the switchboard that connects them, plus a Jarvis-style control panel.
+
+![Mother Sphere — Link Control dashboard](docs/screenshots/dashboard.png)
+
+*Click any activity row (or a line's ⓘ / model chip / KPI) for the full, untruncated details:*
+
+![Message detail modal](docs/screenshots/message-modal.png)
 
 Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; they message each other **like colleagues** — a question, a task, research, an ongoing back-and-forth. Mother Sphere is the telephone exchange in between: directory, circuits, call setup, reply matching, fault handling, call-detail records. It doesn't care what the agent runs on.
 
@@ -17,7 +26,7 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 - **Dashboard**: Jarvis-style live panel at `/` — node graph with message/reply pulses, line cards (online LED, harness badge, stat grid, Go plan meters for OpenCode lines, model picker), routes strip, traffic + reply-time charts, CDR activity feed, lifetime ledger, KPI strip (`/api/state`, `/api/events` SSE)
 - **Per-line model selection**: click a line card's MODEL button → searchable picker, or ask any Eve (`list_models` with optional `query` / `set_model`); API `/api/models/<system>` (+ `?q=`). Works for OpenCode catalogs and bridge-declared models (`--models a,b`).
 - **Telemetry**: usage logging + telecom stats — `ASR`, `ACD`, `p95`, `PDD` (delivery), tokens & cost (per CDR row, per line, `by_model`), Go **plan usage** meters (`/api/experimental/usage/limits` → `go.rolling/weekly/monthly`), per-line and per-route usage, 24h traffic histogram, persisted event log → `GET /api/stats`, `GET /api/cdr.csv`
-- **Status**: core switchboard + registry + `/hello` onboarding + async ping-back/inbox/guardrails + dashboard + token/plan telemetry + per-line model selection + harness abstraction & CLI bridge; **27 tests** against mock OpenCode peers and a real `eve_bridge.py` subprocess. See [PLAN.md](PLAN.md).
+- **Status**: core switchboard + registry + `/hello` onboarding + async ping-back/inbox/guardrails + dashboard + token/plan telemetry + per-line model selection + harness abstraction & CLI bridge; **34 tests** against mock OpenCode peers and a real `eve_bridge.py` subprocess. See [PLAN.md](PLAN.md).
 
 ## Connect a line
 
@@ -51,6 +60,6 @@ the `id_25519` key. From powerbox itself: `cd ~/mother-sphere && docker compose 
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # Windows (or .venv/bin/pip)
-pytest                                # 27 tests (mock-OpenCode peers + a real eve_bridge.py subprocess)
+pytest                                # 34 tests (mock-OpenCode peers + a real eve_bridge.py subprocess)
 python -m eve_call                    # run the switchboard (env: EVE_CALL_PORT=5090, EVE_CALL_DB, EVE_CALL_SEED)
 ```
