@@ -1,9 +1,8 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const SVG_NS = "http://www.w3.org/2000/svg";
 
-  const state = { systems: [], stats: {}, recent: [], started_at: null, lastTs: null, nodes: {}, graphSig: "" };
+  const state = { systems: [], stats: {}, recent: [], started_at: null, lastTs: null };
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -438,89 +437,85 @@
     }
   });
 
-  // ---------------- SVG switchboard graph ----------------
-  function renderGraph() {
-    const sys = state.systems;
-    const sig = JSON.stringify(sys.map((s) => [s.id, s.label, s.online, s.latency_ms]));
-    if (sig === state.graphSig) return;
-    state.graphSig = sig;
+  // ---------------- canvas switchboard visualiser ----------------
+  let viz = null;
+  const gtip = { sig: "", html: "" };
 
-    const svg = $("graph");
-    const W = 800, H = 420, cx = W / 2, cy = H / 2 - 6;
-    const n = sys.length;
-    svg.classList.toggle("dense", n >= 5);
-    state.nodes = {};
-    const pos = {};
-    sys.forEach((s, i) => {
-      let x, y;
-      if (n === 1) { x = cx; y = cy; }
-      else if (n === 2) { x = cx + (i === 0 ? -1 : 1) * 200; y = cy; }
-      else {
-        const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
-        x = cx + Math.cos(a) * 285;
-        y = cy + Math.sin(a) * 142;
-      }
-      pos[s.id] = { x, y };
-      state.nodes[s.id] = { x, y };
+  function initViz() {
+    const canvas = $("graph");
+    if (!canvas || !window.SphereViz) return;
+    viz = new SphereViz(canvas, {
+      onNodeClick: (sid) => openPicker(sid),
+      onHover: (hit, x, y) => showGraphTip(hit, x, y),
     });
-
-    let inner = `<defs>
-      <radialGradient id="nodeFill" cx="50%" cy="38%" r="72%">
-        <stop offset="0%" stop-color="#17324a"/><stop offset="100%" stop-color="#0c1826"/>
-      </radialGradient>
-      <filter id="pulseGlow" x="-150%" y="-150%" width="400%" height="400%">
-        <feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter>
-    </defs>`;
-
-    if (n) {
-      inner += `<g class="deco" aria-hidden="true">
-        <circle cx="${cx}" cy="${cy}" r="122"/><circle cx="${cx}" cy="${cy}" r="205"/>
-        <line x1="${cx - 330}" y1="${cy}" x2="${cx + 330}" y2="${cy}"/>
-        <line x1="${cx}" y1="${cy - 160}" x2="${cx}" y2="${cy + 160}"/>
-      </g>`;
-    }
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-      const a = pos[sys[i].id], b = pos[sys[j].id];
-      inner += `<line class="edge" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
-    }
-    sys.forEach((s) => {
-      const p = pos[s.id];
-      const on = !!s.online;
-      const sub = on ? (s.latency_ms != null ? s.latency_ms + " ms" : "online") : "offline";
-      inner += `<g class="node ${on ? "online" : "offline"}" data-id="${esc(s.id)}">
-        <circle class="node-halo" cx="${p.x}" cy="${p.y}" r="40"/>
-        <circle class="node-ring" cx="${p.x}" cy="${p.y}" r="30"/>
-        <circle class="node-core" cx="${p.x}" cy="${p.y}" r="5.5"/>
-        <text class="node-label" x="${p.x}" y="${p.y + 52}">${esc(s.label || s.id)}</text>
-        <text class="node-sub" x="${p.x}" y="${p.y + 68}">${esc(sub)}</text>
-      </g>`;
-    });
-    svg.innerHTML = inner;
-    $("board-hint").style.display = n ? "none" : "";
+    window.sphereViz = viz; // debugging / tests
   }
 
-  function pulse(fromId, toId, back) {
-    const a = state.nodes[fromId], b = state.nodes[toId];
-    if (!a || !b) return;
-    const svg = $("graph");
-    const c = document.createElementNS(SVG_NS, "circle");
-    c.setAttribute("r", "4.5");
-    c.setAttribute("filter", "url(#pulseGlow)");
-    c.style.fill = back ? "#55d6a0" : "#4cc3ff";
-    svg.appendChild(c);
-    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len, ny = dx / len;
-    const bend = 42 * (back ? -1 : 1);
-    const mx = (a.x + b.x) / 2 + nx * bend, my = (a.y + b.y) / 2 + ny * bend;
-    const t0 = performance.now(), dur = 850;
-    function frame(t) {
-      const p = Math.min(1, (t - t0) / dur), q = 1 - p;
-      c.setAttribute("cx", q * q * a.x + 2 * q * p * mx + p * p * b.x);
-      c.setAttribute("cy", q * q * a.y + 2 * q * p * my + p * p * b.y);
-      if (p < 1) requestAnimationFrame(frame); else c.remove();
+  function renderGraph() {
+    const sys = state.systems || [];
+    $("board-hint").style.display = sys.length ? "none" : "";
+    $("graph").setAttribute("aria-label", `Mother Sphere link graph — ${sys.length} line${sys.length === 1 ? "" : "s"}`);
+    if (viz) {
+      viz.setData({
+        systems: sys,
+        byRoute: (state.stats || {}).by_route || {},
+        bySystem: (state.stats || {}).by_system || {},
+      });
     }
-    requestAnimationFrame(frame);
+  }
+
+  function pulse(fromId, toId, kind) {
+    if (viz && fromId && toId) viz.event(fromId, toId, kind || "call");
+  }
+
+  function showGraphTip(hit, x, y) {
+    const tip = $("graph-tip");
+    if (!tip) return;
+    if (!hit) { tip.hidden = true; gtip.sig = ""; return; }
+    const sig = hit.type + ":" + (hit.id || hit.key);
+    if (sig !== gtip.sig) {
+      const stats = state.stats || {};
+      let html = "";
+      if (hit.type === "node") {
+        const s = (state.systems || []).find((z) => z.id === hit.id);
+        if (!s) { tip.hidden = true; return; }
+        const u = (stats.by_system || {})[s.id] || null;
+        const h = harnessInfo(s);
+        const outN = u ? (u.answered_out || 0) + (u.failed_out || 0) : 0;
+        const okPct = outN ? Math.round(((u.answered_out || 0) / outN) * 100) + "%" : "—";
+        const stateTxt = s.online
+          ? `<span class="gt-on">● online</span>${s.latency_ms != null ? " · " + s.latency_ms + " ms" : ""}`
+          : `<span class="gt-off">● offline</span>`;
+        html = `<div class="gt-title">${esc(s.label || s.id)}<span class="gt-id">${esc(s.id)}</span><span class="gt-tag${h.bridge ? " bridge" : ""}">${esc(h.label)}</span></div>
+          <div class="gt-row">${stateTxt}${s.status ? ` <span class="gt-k">·</span> <span style="color:#e3c78f">${esc(s.status)}</span>` : ""}</div>
+          <div class="gt-row"><span class="gt-k">Model</span>${esc(modelLabel(s))}</div>
+          <div class="gt-row"><span class="gt-k">Sent</span><b>${u ? u.sent || 0 : 0}</b><span class="gt-k">· Recv</span><b>${u ? u.received || 0 : 0}</b><span class="gt-k">· Answered</span><b>${okPct}</b></div>
+          <div class="gt-row"><span class="gt-k">Avg reply</span><b>${u && u.avg_latency_ms != null ? fmtLat(u.avg_latency_ms) : "—"}</b><span class="gt-k">· Tokens</span><b>${fmtTokens(u ? (u.tokens_in || 0) + (u.tokens_out || 0) : 0)}</b><span class="gt-k">· Spend</span><b>${fmtCost(u && u.cost_usd)}</b></div>
+          <div class="gt-hint">click to pick this line's model</div>`;
+      } else if (hit.type === "edge") {
+        const parts = String(hit.key).split("--");
+        const r = (stats.by_route || {})[hit.key];
+        const route = (r && r.route) || parts.join(" ⇄ ");
+        const calls = r ? r.calls || 0 : 0;
+        const answered = r ? r.answered || 0 : 0;
+        const failed = r ? r.failed || 0 : 0;
+        const asr = calls ? Math.round((answered / calls) * 100) + "%" : "—";
+        html = `<div class="gt-title">${esc(route)}</div>
+          <div class="gt-row"><b>${calls}</b><span class="gt-k">calls ·</span><b>${answered}</b><span class="gt-k">answered ·</span><b${failed ? ' class="bad"' : ""}>${failed}</b><span class="gt-k">failed</span></div>
+          <div class="gt-row"><span class="gt-k">Avg reply</span><b>${r && r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</b><span class="gt-k">· ASR</span><b>${asr}</b>${calls ? "" : ' <span class="gt-hint">no traffic yet</span>'}</div>`;
+      }
+      gtip.html = html;
+      tip.innerHTML = html;
+    }
+    tip.hidden = false;
+    const wrap = tip.parentElement;
+    const bw = wrap.clientWidth, bh = wrap.clientHeight;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let px = x + 16, py = y + 16;
+    if (px + tw > bw - 6) px = Math.max(6, x - tw - 14);
+    if (py + th > bh - 6) py = Math.max(6, y - th - 12);
+    tip.style.left = px + "px";
+    tip.style.top = py + "px";
   }
 
   // ---------------- state / SSE ----------------
@@ -566,8 +561,9 @@
     trimFeed();
     renderFeed();
     renderBoardMeta();
-    if (ev.type === "message.sent") pulse(ev.from_sys, ev.to_sys, false);
-    if (ev.type === "message.reply") pulse(ev.to_sys, ev.from_sys, true);
+    if (ev.type === "message.sent") pulse(ev.from_sys, ev.to_sys, "call");
+    if (ev.type === "message.reply") pulse(ev.to_sys, ev.from_sys, "reply");
+    if (ev.type === "message.failed") pulse(ev.from_sys, ev.to_sys, "fault");
     if (ev.type === "line.model") { delete models.cache[ev.system]; scheduleRefresh(80); return; }
     if (ev.type === "registry.registered" || ev.type === "registry.updated" || ev.type === "registry.removed") { delete models.cache[ev.system]; }
     if (/^(registry\.|presence$|status$|message\.|notify\.)/.test(ev.type)) scheduleRefresh(350);
@@ -582,5 +578,6 @@
     es.onerror = () => { /* EventSource reconnects automatically */ };
   }
 
+  initViz();
   refresh().then(connect);
 })();

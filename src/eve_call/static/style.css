@@ -153,19 +153,31 @@ body {
 .board-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--text-muted); font-size: 12.5px; pointer-events: none; }
 .board-hint code { color: var(--accent); background: rgba(76, 195, 255, .08); padding: 1px 5px; border-radius: 4px; font-family: var(--font-mono); font-size: 12px; }
 
-.deco circle, .deco line { fill: none; stroke: #142638; stroke-width: 1; }
-.deco circle { stroke-dasharray: 2 6; }
-.edge { stroke: #22384f; stroke-width: 1.25; }
-.node .node-halo { fill: none; stroke: rgba(76, 195, 255, .10); stroke-width: 8; }
-.node.online .node-ring { fill: url(#nodeFill); stroke: var(--accent); stroke-width: 1.6; }
-.node.online .node-core { fill: var(--accent); }
-.node.offline .node-ring { fill: #0b1521; stroke: #3a4c5f; stroke-width: 1.4; stroke-dasharray: 4 4; }
-.node.offline .node-core { fill: #3a4c5f; }
-.node-label { fill: #eaf3fb; font: 600 15px var(--font-ui); text-anchor: middle; letter-spacing: .01em; }
-.node-sub { fill: var(--text-muted); font: 400 12px var(--font-ui); text-anchor: middle; }
-.node.offline .node-label { fill: var(--text-dim); }
-#graph.dense .node-label { font-size: 13px; }
-#graph.dense .node-sub { font-size: 11px; }
+.graph-tip {
+  position: absolute; z-index: 6; pointer-events: none; max-width: 300px;
+  background: rgba(10, 17, 27, .97); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 11.5px; color: var(--text-dim); line-height: 1.5;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .5);
+}
+.graph-tip .gt-title { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; font-weight: 600; color: #eef6fc; margin-bottom: 3px; white-space: nowrap; }
+.graph-tip .gt-id { font: 400 10.5px var(--font-mono); color: var(--text-muted); }
+.graph-tip .gt-tag { font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); border: 1px solid var(--border-soft); border-radius: 999px; padding: 1px 5px; }
+.graph-tip .gt-tag.bridge { color: var(--accent); border-color: rgba(76, 195, 255, .28); }
+.graph-tip .gt-row { display: flex; gap: 5px; flex-wrap: wrap; align-items: baseline; }
+.graph-tip .gt-k { color: var(--text-muted); }
+.graph-tip b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.graph-tip b.bad { color: var(--bad); }
+.graph-tip .gt-on { color: var(--ok); }
+.graph-tip .gt-off { color: var(--bad); }
+.graph-tip .gt-hint { color: var(--text-muted); font-size: 10.5px; margin-top: 3px; }
+.viz-legend { position: absolute; left: 12px; right: 12px; bottom: 9px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 10.5px; color: var(--text-muted); pointer-events: none; }
+.viz-keys { display: inline-flex; gap: 11px; flex: none; }
+.viz-keys span { display: inline-flex; align-items: center; gap: 4px; }
+.viz-legend .lg { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.viz-legend .lg.call { background: #6ecdff; }
+.viz-legend .lg.reply { background: #55d6a0; }
+.viz-legend .lg.fault { background: #ff6f7f; }
+.viz-help { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* routes strip — compact aligned table rows; scrolls past ~7 routes */
 .routes { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 7px 14px; border-top: 1px solid var(--border-soft); max-height: 240px; overflow: auto; }
@@ -285,4 +297,5 @@ body {
   .brand-sub, .uptime { display: none; }
   .feed { max-height: 380px; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viz-help { display: none; }
 }
