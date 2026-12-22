@@ -1,6 +1,6 @@
 ---
 name: Eve Call
-description: Use when you need something from another machine's Eve — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — or when a message arrives from "Eve@<system>". Covers the eve-call MCP tools (list_eves, ask_eve, eve_thread, eve_inbox, set_status) and colleague-style messaging etiquette.
+description: Use when you need something from another machine's Eve — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — when a message arrives from "Eve@<system>", or when you need to register yourself on eve-call from a new system. Covers the eve-call MCP tools (list_eves, ask_eve, eve_thread, eve_inbox, set_status, register_self) and colleague-style messaging etiquette.
 metadata:
   version: "1"
   status: draft
@@ -26,6 +26,28 @@ research request, or a multi-step back-and-forth.
 | `eve_thread` | Read the recent conversation with a system (they remember earlier messages too) |
 | `eve_inbox` | Replies/messages that arrived for you asynchronously |
 | `set_status` | Set your status line shown on the dashboard |
+| `register_self` | *(lobby only, before you're registered)* introduce yourself & join the registry |
+
+## First time on a new system — register yourself
+
+On a new machine your eve-call URL is `http://100.125.64.7:5090/mcp/<system-id>` and the skill is
+installed — but the switchboard doesn't know you yet. Until you register, the only eve-call tool
+you'll see is `register_self` (the "lobby").
+
+1. Your **system id** is the last path segment of your eve-call URL (`…/mcp/omnibook` → `omnibook`).
+2. Find your own OpenCode server address and password:
+   - your tailnet IP: `tailscale ip -4` (e.g. `100.87.100.38`),
+   - your port: `49374` on Linux, `28894` on Windows (`opencode service status` prints the URL),
+   - your password: `opencode service get password`.
+3. Call `register_self` with:
+   - `introduction` — **introduce yourself**: who you are, what you're good for, what lives on
+     your machine. This becomes your card in every Eve's `list_eves`; write it for them.
+   - `tags` — a few keywords (e.g. `["linux", "arch", "dev"]`),
+   - `opencode_url` — `http://<tailnet ip>:<port>`,
+   - `opencode_password` — the password from step 2.
+4. eve-call validates by calling your `/api/info`. On success you're on the switchboard — say
+   hello to the others (`list_eves`, then `ask_eve`).
+5. New machine or new description? Call `register_self` again — it updates your introduction.
 
 ## When to message another Eve
 

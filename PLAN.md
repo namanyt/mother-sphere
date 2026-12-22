@@ -1,7 +1,7 @@
 # eve-call — plan
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M0.8** (plan) · port **5090** · repo `D:\Dev\eve-call`
+> State: **M0.9** (plan) · port **5090** · repo `D:\Dev\eve-call`
 
 ## 1. What it is
 
@@ -46,13 +46,42 @@ the work and doesn't think for the Eves, it makes sure their conversations conne
 
 | # | Duty | What that means concretely |
 |---|---|---|
-| 1 | **Directory (lines)** | Knows each system: id, description card, OpenCode URL + password, health. Periodic `GET /api/info` presence/latency; live status line. `list_eves` = directory enquiry. |
+| 1 | **Directory & registry (lines)** | Systems **self-register** (see below) with intro, OpenCode URL + credential; registry DB is the source of truth. Periodic `GET /api/info` presence/latency; live status line. `list_eves` = directory enquiry. |
 | 2 | **Circuits (threads)** | Provisions and keeps the pair-wise thread + each side's thread session (`POST /api/session`, idempotent via `id`), stores the mapping, re-creates a vanished session (404) and flags lost context. |
 | 3 | **Call set-up & delivery** | Delivers a message into the target's thread session via `synthetic` (`id` = message id, `description`, `metadata`, `delivery: steer\|queue`, `resume: true`). Picks the line, handles the wake. |
 | 4 | **Call correlation (linking up)** | Every message has an id; every wait is bound to it. After delivery, waits for the session's next idle + reads messages, extracts the new assistant text = the reply, and attaches it to the right message (FIFO; a turn that answers a batch maps to all its pending messages). |
 | 5 | **Fault handling** | Detects and classifies faults (table below), retries where safe, fails clearly where not, never leaves a caller hanging on a dead wire. |
 | 6 | **Flow control & guardrails** | One active turn per thread session; `steer`/`queue` for mid-turn messages; refuse calling an Eve who is waiting on you; nesting depth ≤ 3; burst fuse per pair. |
 | 7 | **Records & alarms (CDR + SSE)** | Every message/delivery/reply/error is a call-detail record: ids, direction, delivery mode, state, timestamps, latency, error code. Live events to the dashboard; alarms on auth/faults. |
+
+### Registry — self-registration (no config edits on the service)
+
+The powerbox config is **not** edited to add an Eve. The registry (SQLite `systems` table) is the source of
+truth; `config/eves.json` is only an optional first-boot seed.
+
+**Onboarding a new machine — all on that machine's side:**
+1. In its `opencode.jsonc`: add `eve-call` as remote MCP with URL `http://100.125.64.7:5090/mcp/<system-id>`
+   (its line id, e.g. `/mcp/omnibook`) and install the skill.
+2. Tell its Eve: **"register yourself on eve-call"**.
+3. Eve calls `register_self(...)` — the only tool available on an unregistered line ("lobby"):
+
+| field | notes |
+|---|---|
+| `introduction` | the **introduction / agent card**: who you are, what you're good for, what lives on your machine |
+| `tags` | e.g. `["linux", "arch", "dev"]` |
+| `label` | display name (optional, defaults to system id) |
+| `opencode_url` | your OpenCode server as reachable from powerbox (`http://<tailscale ip>:<port>`) |
+| `opencode_password` | your service password (`opencode service get password`) — stored in the registry, never echoed |
+
+4. eve-call **validates** by calling `GET /api/info` on that URL with those credentials.
+   - success → registry entry created (`registered_at`), event `registry.registered` → **new orb on the
+     dashboard**; the line appears in every Eve's `list_eves`.
+   - failure → clear error (`peer_offline` / `peer_auth`), nothing saved.
+5. **One Eve per system**: system id is unique; calling `register_self` again from the same line **updates
+   the introduction** (it doubles as `update_self`).
+6. Deregister: `unregister_self` (or dashboard/CLI later).
+7. Existing systems (`mainframe`, `omnibook`) can be seeded from config on first boot; after that the
+   registry owns them.
 
 ### Message state machine
 
@@ -130,6 +159,7 @@ Caller identity = endpoint (`/mcp/<system>`).
 | `eve_thread` | `system`, `limit=20` | conversation transcript with a system |
 | `eve_inbox` | `limit=20` | messages/replies delivered to you asynchronously |
 | `set_status` | `text` | your status line on the dashboard |
+| `register_self` | `introduction`, `tags?`, `label?`, `opencode_url`, `opencode_password` | lobby (unregistered) tool: introduce yourself & register your system — validated via `/api/info`; call again to update your intro |
 | `broadcast` *(later)* | `message` | one message to every other system |
 
 ## 6. The skill — `skills/eve-call/SKILL.md`
@@ -137,6 +167,8 @@ Caller identity = endpoint (`/mcp/<system>`).
 Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-call/SKILL.md`):
 
 - **What the network is**: one Eve per system; other systems' Eves are colleagues you can message.
+- **Registration**: on a new system you register yourself from the lobby (`register_self`) with an
+  introduction + your OpenCode URL/password — see skill body for steps; call again to update your intro.
 - **When to message**: questions of fact/state that live on their machine, tasks and research, multi-step
   collaboration. Do locally what is yours; message the owner of the thing.
 - **How to write it**: like a message to a colleague — what/why/context + the exact answer you need; follow up
@@ -175,6 +207,8 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 
 ## 8. Data model (CDR schema)
 
+- `systems(id PK, label, introduction, tags, opencode_url, opencode_password, state, registered_at,
+  updated_at, last_seen_at)` — the registry (source of truth; one Eve per system).
 - `threads(id, system_a, system_b, topic?, session_a, session_b, created_at, last_used_at)`
 - `messages(id, thread_id, from_sys, to_sys, text, delivery, state, created_at, delivered_at, answered_at,
   latency_ms, error_code, error_text, reply_to, turn_id)`
@@ -190,8 +224,8 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 - Right: live CDR feed — `13:52:07 mainframe → omnibook "check RDR2 logs" · reply 18.4 s · ok`,
   errors in clear text (`peer_offline`, `timeout`, …).
 - Footer stats: messages today, avg reply latency, open threads, faults.
-- SSE events: `presence`, `status`, `message.sent`, `message.delivered`, `message.reply`, `message.timeout`,
-  `message.failed`, `alarm`.
+- SSE events: `presence`, `status`, `registry.registered`, `registry.updated`, `message.sent`,
+  `message.delivered`, `message.reply`, `message.timeout`, `message.failed`, `alarm`.
 
 ## 10. Client wiring on each Eve
 
@@ -213,6 +247,10 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 
 Skill install: copy `skills/eve-call/` → `~/.config/opencode/skills/eve-call/`.
 
+**New system onboarding (no powerbox edits):** add the MCP server at `/mcp/<system-id>` + install the skill on
+the new machine, then tell its Eve **"register yourself on eve-call"** — it calls `register_self` (introduction
++ its own OpenCode URL/password), eve-call validates via `/api/info`, and the line is live for everyone.
+
 ## 11. Planned layout
 
 ```
@@ -231,10 +269,11 @@ Dockerfile  docker-compose.yml
 - **M0.5–0.6 — meta-harness + one-Eve-per-system rule** ✅ `da866cf`, `3c7ea8e`
 - **M0.7 — colleague-style interaction model** ✅ `7362541`
 - **M0.8 — switchboard duties + fault/correlation design** ✅ (this revision)
-- **M1 — conversation core**: config, registry/presence, OpenCode client (thread session → synthetic delivery
-  → wait/correlate → reply), thread/message/CDR store, `ask_eve` + `list_eves` + `eve_thread`; **error
-  taxonomy + retries + session-missing recovery**; mock OpenCode servers; smoke round-trip incl. clarifying
-  question turn and steer mid-turn.
+- **M1 — conversation core + registry**: registry (`systems` table, seed from config, lobby endpoint for
+  unregistered lines, `register_self` validated via `/api/info`), presence, OpenCode client (thread session →
+  synthetic delivery → wait/correlate → reply), thread/message/CDR store, `ask_eve` + `list_eves` +
+  `eve_thread`; **error taxonomy + retries + session-missing recovery**; mock OpenCode servers; smoke tests:
+  self-registration, round-trip, clarifying-question turn, steer mid-turn.
 - **M2 — async + full tools**: `wait=false` + callback notification into caller session (`_meta.sessionID`),
   `eve_inbox`, `set_status`, guardrails (waiting-caller refusal, depth, burst fuse).
 - **M3 — dashboard**: `/api/state`, SSE `/api/events`, Jarvis UI.
@@ -249,3 +288,6 @@ Dockerfile  docker-compose.yml
 3. **Threads** — one persistent DM per ordered pair (recommended).
 4. **Async ping** — wake the caller's origin session with a synthetic notification (recommended) or inbox only?
 5. **Auth v0** — open on tailnet, or token in the URL path from day one?
+6. **Registration credential** — the new Eve hands over its OpenCode service password (read via
+   `opencode service get password`, sent over Tailscale, stored in the registry) — OK for v0? Later: scoped
+   tokens. And `opencode_url`: given explicitly, or auto-probed from the caller's tailnet IP + default port?
