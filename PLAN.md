@@ -480,6 +480,16 @@ Dockerfile  docker-compose.yml
   `sphere-bridge` (powerbox/homelab Python ~25 MB, mainframe/omnibook native 3.5–5 MB), skills
   refreshed on both OpenCode lines (MCP auto-refresh shows the new tool names), registry cards +
   status lines cleaned, screenshots retaken with neutral content. Git history kept as-is.
+- **M5.14/15 — per-KPI modals, truthful In-flight, board declutter** ✅ — KPI tiles open
+  metric-relevant modals (messages-today list; ASR breakdown + failures by cause; latency
+  percentiles + slowest replies; delivery PDD; in-flight list; faults by error code; tokens and
+  spend by model) backed by `GET /api/messages?state=&since=&limit=`; full Statistics still via
+  Lifetime facts. In-flight: startup sweep fails leftover created/delivered/awaiting as
+  `interrupted`; settle-window expiry now fails `no_reply` (a delivered row stranded by a
+  switchboard restart mid-turn used to linger forever). Removed the standalone routes table from
+  the board panel (duplicated the canvas edge badges/tooltips, ate ~240 px) — route stats live on
+  edge hover + click-an-edge route modal (stats + recent messages on that pair); board meta
+  counts live routes only; the canvas grows into the reclaimed space. Tests: 37.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 

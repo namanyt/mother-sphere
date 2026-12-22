@@ -77,10 +77,12 @@ machine? Register a second line with its own id (`laptop` + `laptop-agy`); both 
   `antigravity` / `custom` for CLI agents). The skill is served at `/skill/SKILL.md`; bridges and
   native source at `/bridge/…`.
 - **Dashboard** (`/`): canvas link mesh — traffic-weighted edges, live call/reply/fault comet
-  packets, hover tooltips, click a node to pick its model; collapsible line cards; routes table;
-  traffic + reply-time charts; clickable activity feed with full-message modals; line / model /
-  statistics detail modals; lifetime ledger; KPI strip (`/api/state`, `/api/events` SSE). Fully
-  self-contained — no CDN, no external fonts, every tooltip rendered by the site itself.
+  packets, hover tooltips, click a node to pick its model, click a link for route stats;
+  collapsible line cards; traffic + reply-time charts; clickable activity feed with full-message
+  modals; per-KPI detail modals (today's messages, ASR breakdown, reply latency, delivery PDD,
+  in-flight list, faults by error code, tokens, spend), plus line / model / route / statistics
+  modals; lifetime ledger; KPI strip (`/api/state`, `/api/events` SSE). Fully self-contained — no
+  CDN, no external fonts, every tooltip rendered by the site itself.
 - **Per-line model selection**: dashboard picker or `list_models` / `set_model` from any agent
   (OpenCode's live catalog, or the `--models` a bridge declares). API: `/api/models/<system>`.
 - **Telemetry**: telecom-style stats — `ASR`, `ACD`, `p50`/`p95`, `PDD` (delivery latency), tokens

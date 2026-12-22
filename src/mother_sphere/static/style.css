@@ -206,21 +206,6 @@ body {
 @keyframes tipInDown { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 [data-tip] { cursor: default; }
 
-/* routes strip — compact aligned table rows; scrolls past ~7 routes */
-.routes { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 7px 14px; border-top: 1px solid var(--border-soft); max-height: 240px; overflow: auto; }
-.routes-empty { font-size: 11.5px; color: var(--text-muted); }
-.route-card {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: baseline;
-  column-gap: 12px; padding: 3px 9px; border-radius: 6px; background: var(--panel-2);
-  border: 1px solid transparent; min-width: 0;
-}
-.route-card:hover { border-color: var(--border); }
-.route-name { font-size: 12px; font-weight: 600; color: #e2edf6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rs { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-.rs b { color: var(--text-dim); font-weight: 600; font-variant-numeric: tabular-nums; }
-.rs.bad, .rs.bad b { color: var(--bad); }
-.rs.zero b { color: var(--text-muted); font-weight: 500; }
-
 /* charts row */
 .charts { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 10px 14px 12px; border-top: 1px solid var(--border-soft); }
 .chart { min-width: 0; }
@@ -369,8 +354,6 @@ body {
   .lines-panel .cards { overflow: visible; max-height: none; overflow: visible; }
   .board-wrap { height: 280px; flex: none; }
   .charts { grid-template-columns: 1fr; }
-  .routes { max-height: 260px; }
-  .route-card { column-gap: 8px; }
   .kpi-group { flex-wrap: wrap; gap: 10px 18px; padding-right: 14px; }
   .kpi-group + .kpi-group { border-left: 0; padding-left: 0; }
   .kpi { min-width: 64px; }

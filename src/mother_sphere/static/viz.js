@@ -543,7 +543,12 @@
 
     _click(e) {
       const hit = this._hit(this._localMouse(e));
-      if (hit && hit.type === "node" && this.opts.onNodeClick) this.opts.onNodeClick(hit.id);
+      if (!hit) return;
+      if (hit.type === "node") {
+        if (this.opts.onNodeClick) this.opts.onNodeClick(hit.id);
+      } else if (hit.type === "edge") {
+        if (this.opts.onEdgeClick) this.opts.onEdgeClick(hit.key);
+      }
     }
   }
 

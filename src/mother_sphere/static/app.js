@@ -254,23 +254,10 @@
       : `<div class="chart-empty">No answered messages yet</div>`;
   }
 
-  function renderRoutes() {
+  function liveRouteCount() {
     const live = new Set((state.systems || []).map((s) => s.id));
-    const routes = Object.values((state.stats || {}).by_route || {})
-      // hide routes whose endpoint lines no longer exist (old test/removed systems) — CDR keeps them
-      .filter((r) => { const p = String(r.route || "").split(" ⇄ "); return p.length === 2 && live.has(p[0]) && live.has(p[1]); })
-      .sort((a, b) => (b.calls || 0) - (a.calls || 0));
-    if (!routes.length) {
-      $("routes").innerHTML = `<div class="routes-empty">No routes yet — one appears after the first message between two lines.</div>`;
-      return;
-    }
-    $("routes").innerHTML = routes.map((r) => `<div class="route-card" data-tip="${esc(r.route || "")} — calls · answered · failed · average reply time">
-      <span class="route-name">${esc(r.route || "")}</span>
-      <span class="rs"><b>${r.calls}</b> calls</span>
-      <span class="rs"><b>${r.answered}</b> answered</span>
-      <span class="rs${r.failed ? " bad" : " zero"}"><b>${r.failed || 0}</b> failed</span>
-      <span class="rs"><b>${r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</b> avg reply</span>
-    </div>`).join("");
+    return Object.values((state.stats || {}).by_route || {})
+      .filter((r) => { const p = String(r.route || "").split(" ⇄ "); return p.length === 2 && live.has(p[0]) && live.has(p[1]); }).length;
   }
 
   function renderModels() {
@@ -307,7 +294,7 @@
 
   function renderBoardMeta() {
     const sys = state.systems || [];
-    const routes = Object.keys((state.stats || {}).by_route || {}).length;
+    const routes = liveRouteCount();
     const parts = [];
     if (sys.length) parts.push(`${sys.length} line${sys.length === 1 ? "" : "s"}`);
     if (routes) parts.push(`${routes} route${routes === 1 ? "" : "s"}`);
@@ -731,6 +718,30 @@
     openDetail("Statistics", html);
   }
 
+  // ---------------- route detail modal (click an edge on the canvas) ----------------
+  function openRouteModal(key) {
+    const r = ((state.stats || {}).by_route || {})[key] || null;
+    const parts = String(key).split("--");
+    const a = parts[0] || "", b = parts[1] || "";
+    const label = (r && r.route) || `${a} ⇄ ${b}`;
+    const calls = r ? r.calls || 0 : 0;
+    const answered = r ? r.answered || 0 : 0;
+    const failed = r ? r.failed || 0 : 0;
+    const asr = calls ? Math.round((answered / calls) * 100) + "%" : "—";
+    let html = `<div class="dm-top"><span class="dm-chip">${esc(a)}</span><span class="dm-chip">${esc(b)}</span>${failed ? `<span class="dm-chip bad">${failed} failed</span>` : ""}</div>`;
+    html += `<dl class="dm-grid">
+      ${dmKv("Calls", calls)}
+      ${dmKv("Answered", answered)}
+      ${dmKv("Failed", failed)}
+      ${dmKv("ASR", asr)}
+      ${dmKv("Avg reply", r && r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—")}
+    </dl>`;
+    const rec = (state.recent || []).filter((m) => (m.from === a && m.to === b) || (m.from === b && m.to === a)).slice(0, 12);
+    html += `<div class="dm-sec">Recent messages on this route</div>` +
+      (rec.length ? `<div class="dm-rows">${rec.map(dmMsgRow).join("")}</div>` : `<div class="dm-note">No messages in the recent snapshot.</div>`);
+    openDetail("Route · " + label, html);
+  }
+
   // ---------------- per-KPI detail modals (metric-relevant, not the whole stats dump) ----------------
   async function fetchMessages(qs) {
     try {
@@ -936,6 +947,7 @@
     if (!canvas || !window.SphereViz) return;
     viz = new SphereViz(canvas, {
       onNodeClick: (sid) => openPicker(sid),
+      onEdgeClick: (key) => openRouteModal(key),
       onHover: (hit, x, y) => showGraphTip(hit, x, y),
     });
     window.sphereViz = viz; // debugging / tests
@@ -992,7 +1004,8 @@
         const asr = calls ? Math.round((answered / calls) * 100) + "%" : "—";
         html = `<div class="gt-title">${esc(route)}</div>
           <div class="gt-row"><b>${calls}</b><span class="gt-k">calls ·</span><b>${answered}</b><span class="gt-k">answered ·</span><b${failed ? ' class="bad"' : ""}>${failed}</b><span class="gt-k">failed</span></div>
-          <div class="gt-row"><span class="gt-k">Avg reply</span><b>${r && r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</b><span class="gt-k">· ASR</span><b>${asr}</b>${calls ? "" : ' <span class="gt-hint">no traffic yet</span>'}</div>`;
+          <div class="gt-row"><span class="gt-k">Avg reply</span><b>${r && r.avg_latency_ms != null ? fmtLat(r.avg_latency_ms) : "—"}</b><span class="gt-k">· ASR</span><b>${asr}</b>${calls ? "" : ' <span class="gt-hint">no traffic yet</span>'}</div>
+          <div class="gt-hint">click for route details</div>`;
       }
       gtip.html = html;
       tip.innerHTML = html;
@@ -1022,7 +1035,6 @@
     renderKpis();
     renderTraffic();
     renderReplies();
-    renderRoutes();
     renderModels();
     renderLifetime();
     renderBoardMeta();
