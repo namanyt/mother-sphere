@@ -235,6 +235,7 @@ class Bridge:
 
         self.registered = False
         self.fatal = False
+        self._last_inbox = time.monotonic()
         self._stop = threading.Event()
         self._exe_cache: dict[str, tuple[list[str], bool]] = {}
         self.harness_version = self._detect_version()
@@ -376,8 +377,13 @@ class Bridge:
 
     def _heartbeat_loop(self) -> None:
         interval = max(2.0, float(self.args.heartbeat))
+        # the inbox long-poll already refreshes presence while it is polling; only heartbeat once
+        # that poll has gone quiet (main loop busy running a harness)
+        skip_s = max(float(self.args.wait) + 10.0, 12.0)
         while not self._stop.wait(interval):
             if not self.registered:
+                continue
+            if time.monotonic() - self._last_inbox < skip_s:
                 continue
             try:
                 status, _ = http_json(
@@ -602,6 +608,7 @@ class Bridge:
                             break
                         time.sleep(5)
                         continue
+                self._last_inbox = time.monotonic()
                 try:
                     status, body = http_json(
                         "GET", self.api(f"/api/bridge/{self.system}/inbox") + f"?wait={float(self.args.wait):g}",
@@ -612,6 +619,7 @@ class Bridge:
                     self.log(f"switchboard unreachable ({_short(e, 100)}) - retrying in 3s")
                     time.sleep(3)
                     continue
+                self._last_inbox = time.monotonic()
                 if status == 404:
                     self.log("line is not registered on the switchboard - re-registering")
                     self.registered = False

@@ -14,8 +14,8 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -360,6 +360,26 @@ fn now_hms() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let t = secs % 86400;
     format!("{:02}:{:02}:{:02}", t / 3600, (t % 3600) / 60, t % 60)
+}
+
+/// Milliseconds since the process started (monotonic; shared clock for idle logic).
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Spawn a helper thread with a small stack (they only do I/O; the default stack reserve is
+/// pointless for them).
+fn spawn_small<F, T>(name: &str, f: F) -> thread::JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(128 * 1024)
+        .spawn(f)
+        .expect("spawn helper thread")
 }
 
 fn urlencode(s: &str) -> String {
@@ -920,7 +940,6 @@ struct Bridge {
     state_dir: PathBuf,
     state_path: PathBuf,
     state: State,
-    provider: String,
     introduction: String,
     tags: Vec<String>,
     models: Vec<(String, String)>,
@@ -928,7 +947,6 @@ struct Bridge {
     command_argv: Vec<String>,
     version: String,
     registered: Arc<AtomicBool>,
-    config_path: PathBuf,
 }
 
 enum Reg {
@@ -991,10 +1009,6 @@ impl Bridge {
         }
         let state_path = state_dir.join(format!("{}.json", system));
         let state = load_state(&state_path);
-        let config_path = match &a.config {
-            Some(c) => expand_home(c),
-            None => state_dir.join(format!("{}.config.json", system)),
-        };
         let mut b = Bridge {
             url,
             harness,
@@ -1003,7 +1017,6 @@ impl Bridge {
             state_dir,
             state_path,
             state,
-            provider,
             introduction,
             tags,
             models,
@@ -1011,7 +1024,6 @@ impl Bridge {
             command_argv,
             version: String::new(),
             registered: Arc::new(AtomicBool::new(false)),
-            config_path,
             a,
         };
         b.version = b.detect_version();
@@ -1290,19 +1302,19 @@ impl Bridge {
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| format!("could not start the harness ({}): {e}", argv[0]))?;
         let stdin_handle = child.stdin.take();
-        let h_in = thread::spawn(move || {
+        let h_in = spawn_small("stdin", move || {
             if let (Some(mut si), Some(t)) = (stdin_handle, stdin_text) {
                 let _ = si.write_all(t.as_bytes());
             }
         });
         let mut so = child.stdout.take().ok_or("no stdout")?;
         let mut se = child.stderr.take().ok_or("no stderr")?;
-        let h_out = thread::spawn(move || {
+        let h_out = spawn_small("stdout", move || {
             let mut v = Vec::new();
             let _ = so.read_to_end(&mut v);
             v
         });
-        let h_err = thread::spawn(move || {
+        let h_err = spawn_small("stderr", move || {
             let mut v = Vec::new();
             let _ = se.read_to_end(&mut v);
             v
@@ -1470,14 +1482,21 @@ impl Bridge {
         self.log(&format!("dashboard: {}/  (line '{}')", self.a.sphere, self.system));
         let pid_path = self.state_dir.join(format!("{}.pid", self.system));
         let _ = fs::write(&pid_path, std::process::id().to_string());
+        // last time the inbox long-poll touched the switchboard (that refreshes presence too)
+        let last_contact = Arc::new(AtomicU64::new(now_ms()));
+        let wait_s = self.a.wait.max(0.0);
         {
             let reg = self.registered.clone();
             let url = self.url.clone();
             let sys = self.system.clone();
             let hb = self.a.heartbeat.max(2.0);
-            thread::spawn(move || heartbeat_loop(reg, url, sys, hb));
+            let lc = last_contact.clone();
+            // only send a heartbeat when the inbox poll has been quiet longer than its own cadence
+            // plus slack — i.e. while the main loop is busy running a harness
+            let skip_ms = ((wait_s * 1000.0) as u64 + 10_000).max(12_000);
+            spawn_small("heartbeat", move || heartbeat_loop(reg, url, sys, hb, lc, skip_ms));
         }
-        'outer: loop {
+        loop {
             if !self.registered.load(Ordering::SeqCst) {
                 match self.register() {
                     Reg::Ok => {}
@@ -1491,8 +1510,11 @@ impl Bridge {
                     }
                 }
             }
-            let path = format!("/api/bridge/{}/inbox?wait={}", self.system, fmt_num(self.a.wait.max(0.0)));
-            match http_request(&self.url, "GET", &path, None, Duration::from_secs_f64(self.a.wait.max(0.0) + 15.0)) {
+            let path = format!("/api/bridge/{}/inbox?wait={}", self.system, fmt_num(wait_s));
+            last_contact.store(now_ms(), Ordering::Relaxed);
+            let res = http_request(&self.url, "GET", &path, None, Duration::from_secs_f64(wait_s + 15.0));
+            last_contact.store(now_ms(), Ordering::Relaxed);
+            match res {
                 Err(e) => {
                     self.registered.store(false, Ordering::SeqCst);
                     self.log(&format!("switchboard unreachable ({}) - retrying in 3s", short(&e, 100)));
@@ -1555,11 +1577,23 @@ fn find_on_path(exe: &str) -> Option<PathBuf> {
     None
 }
 
-fn heartbeat_loop(registered: Arc<AtomicBool>, url: Url, system: String, interval: f64) {
+fn heartbeat_loop(
+    registered: Arc<AtomicBool>,
+    url: Url,
+    system: String,
+    interval: f64,
+    last_contact: Arc<AtomicU64>,
+    skip_ms: u64,
+) {
     let path = format!("/api/bridge/{}/heartbeat", system);
     loop {
         thread::sleep(Duration::from_secs_f64(interval));
         if !registered.load(Ordering::SeqCst) {
+            continue;
+        }
+        // The inbox long-poll already refreshes presence while the main loop is polling, so the
+        // heartbeat only needs to speak up once that poll has gone quiet (harness task running).
+        if now_ms().saturating_sub(last_contact.load(Ordering::Relaxed)) < skip_ms {
             continue;
         }
         match http_request(&url, "POST", &path, Some("{}"), Duration::from_secs(10)) {
@@ -1591,6 +1625,7 @@ fn service_name(system: &str) -> String {
     format!("eve-bridge-{}", system)
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
 fn systemd_quote(arg: &str) -> String {
     if !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || "/._-:+@".contains(c)) {
         arg.to_string()
@@ -1599,6 +1634,7 @@ fn systemd_quote(arg: &str) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -1892,13 +1928,17 @@ fn install_line(a: &Args) -> i32 {
     }
 
     let mut service_ok = false;
-    let mut kind = "detached";
+    #[cfg(windows)]
+    let mut kind: &'static str = "windows-run-key";
+    #[cfg(target_os = "macos")]
+    let mut kind: &'static str = "launchd";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut kind: &'static str = "systemd-user";
     let mut stop_cmds: Vec<Vec<String>> = Vec::new();
     let mut temp_files: Vec<PathBuf> = Vec::new();
 
     #[cfg(windows)]
     {
-        kind = "windows-run-key";
         let vbs = install_dir.join(format!("{}.vbs", name));
         let run_cmd = format!("\"{}\" --config \"{}\"", target_exe.display(), config_path.display());
         let vbs_body = format!(
@@ -1927,7 +1967,6 @@ fn install_line(a: &Args) -> i32 {
     }
     #[cfg(target_os = "macos")]
     {
-        kind = "launchd";
         let plist = home_dir().join("Library").join("LaunchAgents").join(format!("com.{}.plist", name));
         let args_xml: String = cmd.iter().map(|c| format!("        <string>{}</string>\n", xml_escape(c))).collect();
         let content = format!(
@@ -1948,7 +1987,6 @@ fn install_line(a: &Args) -> i32 {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        kind = "systemd-user";
         if find_on_path("systemctl").is_some() {
             let unit_dir = home_dir().join(".config").join("systemd").join("user");
             let unit = unit_dir.join(format!("{}.service", name));

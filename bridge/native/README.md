@@ -10,23 +10,37 @@ client and JSON parser are hand-rolled on `std::net::TcpStream`.
 
 | | Python `eve_bridge.py` | native `eve-bridge` |
 |---|---|---|
-| binary | ~47 KB script + Python runtime | **430 KB** single exe |
-| working set | 27.6 MB | **4.9 MB** |
-| private memory | 16.9 MB | **0.95 MB** |
-| idle CPU | 0% (25 s long-poll + 10 s heartbeat) | 0% (same cadence) |
-| threads | 4 | 5 |
+| binary | ~47 KB script + Python runtime | **238 KB** single exe (stable build: 430 KB) |
+| working set | 27.6 MB | **4.65 MB** |
+| private memory | 16.9 MB | **0.93 MB** |
+| idle CPU | 0% | 0% (0 ms per 15 s measured) |
+| idle requests | poll / 25 s + heartbeat / 10 s ≈ 8.6/min | **poll / 25 s only ≈ 2.4/min** |
+| threads | 4 | 5 (helper stacks 128 KB instead of the 1–2 MB default reserve) |
+
+**Idle behaviour:** the inbox long-poll already refreshes presence on every request, so the
+heartbeat thread now only sends a heartbeat once the poll has been quiet longer than one cadence
++ slack — i.e. while the main loop is busy running a harness task. When idle the bridge sleeps in
+its 25 s long-poll and that's the *only* wakeup. (The Python bridge implements the same rule.)
 
 ## Build
 
 ```bash
 cd bridge/native
-cargo build --release        # zero dependencies — nothing downloaded, ~9 s
-# -> target/release/eve-bridge   (eve-bridge.exe on Windows)
+cargo build --release        # stable, zero dependencies — nothing downloaded, ~9 s
+# -> target/release/eve-bridge   (eve-bridge.exe on Windows; 430 KB on Windows x64)
+```
+
+Optional **slim build** (nightly `build-std` + `panic_immediate_abort`, ~45% smaller binary):
+```bash
+rustup component add rust-src --toolchain nightly
+cargo +nightly build --release -Z build-std=std,panic_abort \
+    -Z build-std-features=panic_immediate_abort --target x86_64-pc-windows-msvc
+# -> target/x86_64-pc-windows-msvc/release/eve-bridge.exe   (238 KB)
 ```
 
 Rust 1.75+ (edition 2021). The release profile uses `opt-level = "z"`, LTO, `panic = "abort"` and
-`strip`. The switchboard serves the source too: `$SPHERE/bridge/native/src/main.rs` and
-`$SPHERE/bridge/native/Cargo.toml`.
+`strip`; the stable build is warning-free. The switchboard serves the source too:
+`$SPHERE/bridge/native/src/main.rs` and `$SPHERE/bridge/native/Cargo.toml`.
 
 ## Run / install
 

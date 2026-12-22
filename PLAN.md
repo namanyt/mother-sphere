@@ -415,6 +415,14 @@ Dockerfile  docker-compose.yml
   len 46→263 → windows install → online → answer → uninstall clean). **Bug found & fixed in both
   installers:** Windows `--install` wrote the Run key but never started the bridge immediately —
   now it spawns the detached process in addition to the logon entry.
+- **M5.7 — native bridge optimisation pass** ✅ — adaptive heartbeat (inbox long-poll already
+  refreshes presence server-side, so the heartbeat now only fires when the poll has been quiet
+  > wait+10 s — i.e. while a harness task runs; idle traffic 8.6 → ~2.4 req/min, proven with a
+  fake switchboard: 0 heartbeats while idle, 1 during a 14 s task); 128 KB stacks + names for
+  helper threads; dead fields/branches removed (warning-free stable build); nightly
+  `build-std` + `panic_immediate_abort` slim build **430.5 → 238 KB**. Idle after:
+  **4.65 MB WS / 0.93 MB private, 0 ms CPU / 15 s**. Same adaptive heartbeat ported to
+  `eve_bridge.py` for parity.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
