@@ -278,6 +278,9 @@ class Conversation:
                 except SphereError:
                     pass
                 await asyncio.sleep(0.3)
+            # settle window expired without a reply: fail it so "In flight" stays truthful
+            self.store.update_message(mid, async_reply=1)
+            self._fail(mid, "no_reply", f"no reply arrived within {int(self.settle_timeout_s)}s of delivery")
         except asyncio.CancelledError:
             raise
         except Exception as e:  # pragma: no cover - last-resort CDR note

@@ -600,3 +600,26 @@ async def test_inbox_item_not_swallowed_by_dead_poll(env):
             assert r["reply"] == "survived: not lost"
     finally:
         await bridge.stop()
+
+
+async def test_unanswered_wait_false_fails_after_settle_window(env):
+    """A delivered message nobody ever answers must leave 'in flight' once the settle window ends."""
+    await register(env, "mainframe", "mainframe")
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        assert (await hc.post("/api/bridge/codexbox/register", json=bridge_payload())).status_code == 200
+    core = env["core"]
+    core.conv.settle_timeout_s = 1.0
+    async with mcp_session(env["mcp"]("mainframe")) as s:
+        r = await call_json(s, "ask_agent", system="codexbox", message="nobody answers this", wait=False)
+        assert r["ok"] is True and r["state"] == "delivered"
+        mid = r["message_id"]
+    m = None
+    for _ in range(40):
+        await asyncio.sleep(0.15)
+        m = core.store.get_message(mid)
+        if m["state"] == "failed":
+            break
+    assert m is not None and m["state"] == "failed"
+    assert m["error_code"] == "no_reply" and "settle" not in (m["error_text"] or "").lower()
+    st = core.store.stats()
+    assert st["in_flight"] == 0

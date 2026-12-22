@@ -296,6 +296,17 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def fail_unresolved(self, code: str, text: str) -> int:
+        """Mark messages left created/delivered/awaiting by a previous process as failed."""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE messages SET state='failed', error_code=?, error_text=? "
+                "WHERE state IN ('created','delivered','awaiting')",
+                (code, text),
+            )
+            self._conn.commit()
+            return cur.rowcount
+
     def find_message_by_session(self, session_id: str) -> dict | None:
         """Most recent message delivered into the given OpenCode session (for depth tracking)."""
         with self._lock:

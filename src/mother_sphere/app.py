@@ -135,6 +135,21 @@ class MCPDispatcher:
         await (await self._app_for(system_id))(scope, receive, send)
 
 
+def brief_message(m: dict) -> dict:
+    """Compact CDR row for dashboard lists (snapshot + /api/messages). Full text via /api/message/{id}."""
+    return {
+        "id": m["id"], "thread_id": m["thread_id"], "from": m["from_sys"], "to": m["to_sys"],
+        "text": (m["text"] or "")[:300], "delivery": m.get("delivery"), "state": m["state"],
+        "created_at": m["created_at"], "answered_at": m.get("answered_at"),
+        "latency_ms": m.get("latency_ms"), "delivery_ms": m.get("delivery_ms"),
+        "reply": (m.get("reply_text") or "")[:300],
+        "error": m.get("error_code"), "error_text": (m.get("error_text") or "")[:300],
+        "delayed": bool(m.get("async_reply")), "depth": m.get("depth") or 0,
+        "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
+        "cost_usd": m.get("cost_usd"), "model": m.get("model"),
+    }
+
+
 def build_state(core: Core, started_at: str) -> dict:
     systems = []
     for s in core.store.list_systems():
@@ -147,18 +162,7 @@ def build_state(core: Core, started_at: str) -> dict:
             "plan": s.get("plan"), "plan_at": s.get("plan_at"),
             "registered_at": s["registered_at"],
         })
-    recent = []
-    for m in core.store.list_recent_messages(50):
-        recent.append({
-            "id": m["id"], "thread_id": m["thread_id"], "from": m["from_sys"], "to": m["to_sys"],
-            "text": (m["text"] or "")[:300], "delivery": m.get("delivery"), "state": m["state"],
-            "created_at": m["created_at"], "answered_at": m.get("answered_at"),
-            "latency_ms": m.get("latency_ms"), "reply": (m.get("reply_text") or "")[:300],
-            "error": m.get("error_code"), "delayed": bool(m.get("async_reply")),
-            "depth": m.get("depth") or 0,
-            "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
-            "cost_usd": m.get("cost_usd"), "model": m.get("model"),
-        })
+    recent = [brief_message(m) for m in core.store.list_recent_messages(50)]
     return {
         "service": "mother-sphere", "version": VERSION, "now": utcnow(), "started_at": started_at,
         "systems": systems, "recent": recent, "events": core.store.list_events(120),
@@ -187,6 +191,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
+        # anything left unresolved by a previous process is dead (no settle watcher survives a
+        # restart) — fail it so "In flight" only counts live calls
+        store.fail_unresolved("interrupted", "switchboard restarted before the reply landed")
         presence_task = asyncio.create_task(registry.presence_loop(), name="presence")
         try:
             yield
@@ -350,6 +357,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "error": "unknown_system", "detail": f"no bridge line '{sid}'"}, status_code=404)
         registry.unregister(sid)
         return {"ok": True, "system": sid, "message": "removed from the switchboard"}
+
+    @app.get("/api/messages")
+    async def api_messages(state: str | None = None, since: str | None = None, limit: int = 100):
+        """Compact CDR list for the KPI modals.
+
+        `state` = comma-separated states (e.g. 'failed' or 'created,delivered,awaiting');
+        `since` = ISO prefix lower bound on created_at (e.g. today's UTC date); newest first."""
+        lim = max(1, min(int(limit or 100), 500))
+        states = [s.strip() for s in (state or "").split(",") if s.strip()]
+        out = []
+        for m in store.list_recent_messages(5000):
+            if states and m["state"] not in states:
+                continue
+            if since and str(m.get("created_at") or "") < since:
+                continue
+            out.append(brief_message(m))
+            if len(out) >= lim:
+                break
+        return {"ok": True, "count": len(out), "messages": out}
 
     @app.get("/api/message/{message_id}")
     async def api_message(message_id: str):

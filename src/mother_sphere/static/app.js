@@ -546,7 +546,7 @@
   const dmMsgRow = (m) => `<div class="dm-row" data-mid="${esc(m.id)}">
       <span class="dm-t">${esc((m.created_at || "").slice(11, 19))}</span>
       <span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span>
-      <span class="dm-x">${esc((m.state || "").replace("delivered", "sent"))} · ${esc(cut(m.reply || m.text || "", 90))}</span>
+      <span class="dm-x">${esc((m.state || "").replace("delivered", "sent"))}${m.error ? " · " + esc(m.error) : ""} · ${esc(cut(m.reply || m.text || "", 80))}</span>
     </div>`;
 
   function renderMessageHtml(m) {
@@ -731,6 +731,155 @@
     openDetail("Statistics", html);
   }
 
+  // ---------------- per-KPI detail modals (metric-relevant, not the whole stats dump) ----------------
+  async function fetchMessages(qs) {
+    try {
+      const r = await fetch("/api/messages?" + qs, { cache: "no-store" });
+      const d = await r.json();
+      return (d && d.messages) || [];
+    } catch (e) { return []; }
+  }
+
+  const dmRowsHtml = (msgs, limit, empty) => {
+    const list = msgs.slice(0, limit || 200);
+    return list.length
+      ? `<div class="dm-rows">${list.map(dmMsgRow).join("")}</div>`
+      : `<div class="dm-note">${esc(empty || "Nothing here.")}</div>`;
+  };
+
+  const dmSlowRows = (msgs, field, limit) => msgs
+    .filter((m) => m[field] != null)
+    .sort((a, b) => b[field] - a[field])
+    .slice(0, limit || 8);
+
+  const dmSlowHtml = (rows, field, preview) => rows.length
+    ? `<div class="dm-rows">${rows.map((m) => `<div class="dm-row" data-mid="${esc(m.id)}"><span class="dm-t">${esc((m.created_at || "").slice(11, 19))}</span><span class="dm-r">${esc(m.from)} → ${esc(m.to)}</span><span class="dm-x">${esc(fmtLat(m[field]))} · ${esc(cut(m[preview] || "", 70))}</span></div>`).join("")}</div>`
+    : `<div class="dm-note">No samples yet.</div>`;
+
+  const dmCodeTable = (byCode) => {
+    const codes = Object.entries(byCode).sort((a, b) => b[1] - a[1]);
+    if (!codes.length) return "";
+    return `<div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Error code</th><th>Count</th></tr></thead><tbody>${codes.map(([c, n]) => `<tr><td>${esc(c)}</td><td>${n}</td></tr>`).join("")}</tbody></table></div>`;
+  };
+
+  function openKpiModal(kpi) {
+    const v = kpi.querySelector(".kpi-value");
+    const id = v ? v.id : "";
+    if (id === "k-today") return openTodayModal();
+    if (id === "k-asr") return openAsrModal();
+    if (id === "k-avg" || id === "k-p95") return openLatencyModal();
+    if (id === "k-pdd") return openDeliveryModal();
+    if (id === "k-flight") return openInFlightModal();
+    if (id === "k-faults") return openFaultsModal();
+    if (id === "k-tokens") return openTokensModal();
+    if (id === "k-spend") return openSpendModal();
+    return openStatsModal();
+  }
+
+  async function openTodayModal() {
+    const st = state.stats || {};
+    openDetail("Messages today", `<div class="dm-note">Loading…</div>`);
+    const today = new Date().toISOString().slice(0, 10);
+    const msgs = await fetchMessages(`since=${encodeURIComponent(today)}&limit=200`);
+    const byState = {};
+    msgs.forEach((m) => { byState[m.state] = (byState[m.state] || 0) + 1; });
+    let html = `<div class="dm-top"><span class="dm-chip info">${st.messages_today ?? msgs.length} today (UTC)</span>${Object.entries(byState).map(([k, n]) => `<span class="dm-chip${k === "failed" ? " bad" : k === "answered" ? " ok" : ""}">${esc(k)} ${n}</span>`).join("")}</div>`;
+    html += `<div class="dm-sec">Today's messages (newest first)</div>` + dmRowsHtml(msgs, 200, "No messages today yet.");
+    openDetail("Messages today", html);
+  }
+
+  async function openAsrModal() {
+    const st = state.stats || {};
+    const asrPct = st.asr != null ? (st.asr * 100).toFixed(1) + "%" : "—";
+    openDetail("ASR · answer seizure ratio", `<div class="dm-note">Loading…</div>`);
+    const failed = await fetchMessages("state=failed&limit=100");
+    const byCode = {};
+    failed.forEach((m) => { const c = m.error || "error"; byCode[c] = (byCode[c] || 0) + 1; });
+    let html = `<div class="dm-top"><span class="dm-chip ${st.asr >= 0.9 ? "ok" : "warn"}">ASR ${asrPct}</span><span class="dm-chip">answered ÷ messages</span></div>`;
+    html += `<dl class="dm-grid">${dmKv("Answered", st.answered ?? "—")}${dmKv("Failed", st.failed ?? "—")}${dmKv("In flight", st.in_flight ?? 0)}${dmKv("Messages total", st.messages_total ?? "—")}</dl>`;
+    if (failed.length) html += `<div class="dm-sec">Failures by cause</div>` + dmCodeTable(byCode);
+    html += `<div class="dm-sec">Recent failures</div>` + dmRowsHtml(failed, 40, "No failed messages — clean record.");
+    openDetail("ASR · answer seizure ratio", html);
+  }
+
+  async function openLatencyModal() {
+    const st = state.stats || {};
+    openDetail("Reply latency", `<div class="dm-note">Loading…</div>`);
+    const answered = await fetchMessages("state=answered&limit=200");
+    const slow = dmSlowRows(answered, "latency_ms", 10);
+    let html = `<dl class="dm-grid">
+      ${dmKv("Avg reply (ACD)", st.avg_latency_ms != null ? fmtLat(st.avg_latency_ms) : "—")}
+      ${dmKv("P50 · median", st.p50_latency_ms != null ? fmtLat(st.p50_latency_ms) : "—")}
+      ${dmKv("P95", st.p95_latency_ms != null ? fmtLat(st.p95_latency_ms) : "—")}
+      ${dmKv("Max", st.max_latency_ms != null ? fmtLat(st.max_latency_ms) : "—")}
+      ${dmKv("Answered", st.answered ?? "—")}
+      ${dmKv("Waiting time", `${Number(st.minutes_of_use || 0).toFixed(1)} min`)}
+    </dl>`;
+    html += `<div class="dm-sec">Slowest recent replies</div>` + dmSlowHtml(slow, "latency_ms", "reply");
+    openDetail("Reply latency", html);
+  }
+
+  async function openDeliveryModal() {
+    const st = state.stats || {};
+    openDetail("Delivery time (PDD)", `<div class="dm-note">Loading…</div>`);
+    const msgs = await fetchMessages("limit=300");
+    const dels = msgs.map((m) => m.delivery_ms).filter((x) => x != null);
+    const slow = dmSlowRows(msgs, "delivery_ms", 8);
+    let html = `<div class="dm-top"><span class="dm-chip">created → delivered</span></div>
+      <dl class="dm-grid">${dmKv("Avg delivery (PDD)", st.avg_delivery_ms != null ? fmtLat(st.avg_delivery_ms) : "—")}${dmKv("Max (recent)", dels.length ? fmtLat(Math.max(...dels)) : "—")}${dmKv("Samples (recent)", dels.length)}</dl>`;
+    html += `<div class="dm-sec">Slowest deliveries (recent)</div>` + dmSlowHtml(slow, "delivery_ms", "text");
+    openDetail("Delivery time (PDD)", html);
+  }
+
+  async function openInFlightModal() {
+    openDetail("In flight", `<div class="dm-note">Loading…</div>`);
+    const msgs = await fetchMessages("state=created,delivered,awaiting&limit=100");
+    let html = `<div class="dm-note">Messages without a reply yet — pending delivery (<code>created</code>), delivered and working (<code>delivered</code>), or past the caller's wait and still inside the settle window (<code>awaiting</code>). They leave this list as soon as a reply lands, the call fails, or the settle window expires.</div>`;
+    html += `<div class="dm-sec">${msgs.length} in flight</div>` + dmRowsHtml(msgs, 100, "Nothing in flight.");
+    openDetail("In flight", html);
+  }
+
+  async function openFaultsModal() {
+    const st = state.stats || {};
+    openDetail("Faults", `<div class="dm-note">Loading…</div>`);
+    const failed = await fetchMessages("state=failed&limit=100");
+    const byCode = {};
+    failed.forEach((m) => { const c = m.error || "error"; byCode[c] = (byCode[c] || 0) + 1; });
+    let html = `<dl class="dm-grid">${dmKv("Faults (lifetime)", st.failed ?? "—")}${dmKv("Shown", failed.length)}</dl>`;
+    if (failed.length) html += `<div class="dm-sec">By error code</div>` + dmCodeTable(byCode);
+    html += `<div class="dm-sec">Failed messages (newest first)</div>` + dmRowsHtml(failed, 100, "No faults — clean record.");
+    openDetail("Faults", html);
+  }
+
+  function openTokensModal() {
+    const st = state.stats || {};
+    const mods = Object.entries(st.by_model || {}).sort((a, b) => ((b[1].tokens_in || 0) + (b[1].tokens_out || 0)) - ((a[1].tokens_in || 0) + (a[1].tokens_out || 0)));
+    let html = `<dl class="dm-grid">
+      ${dmKv("Total tokens", fmtTokens(st.total_tokens || 0))}
+      ${dmKv("Input", (st.total_input_tokens || 0).toLocaleString())}
+      ${dmKv("Output", (st.total_output_tokens || 0).toLocaleString())}
+      ${dmKv("Reasoning", (st.total_reasoning_tokens || 0).toLocaleString())}
+      ${dmKv("Cache read", (st.total_cache_read_tokens || 0).toLocaleString())}
+      ${dmKv("Cache write", (st.total_cache_write_tokens || 0).toLocaleString())}
+    </dl>`;
+    if (mods.length) {
+      html += `<div class="dm-sec">By model</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Model</th><th>Calls</th><th>Tokens in</th><th>Tokens out</th><th>Spend</th></tr></thead><tbody>${mods.map(([key, m]) => `<tr><td>${esc(key)}</td><td>${m.calls || 0}</td><td>${fmtTokens(m.tokens_in || 0)}</td><td>${fmtTokens(m.tokens_out || 0)}</td><td>${fmtCost(m.cost_usd)}</td></tr>`).join("")}</tbody></table></div>`;
+    }
+    openDetail("Tokens", html);
+  }
+
+  function openSpendModal() {
+    const st = state.stats || {};
+    const mods = Object.entries(st.by_model || {}).sort((a, b) => (b[1].cost_usd || 0) - (a[1].cost_usd || 0));
+    const n = st.answered || 0;
+    let html = `<dl class="dm-grid">${dmKv("Total spend", fmtCost(st.total_cost_usd))}${dmKv("Replies", n)}${dmKv("Avg cost / reply", n ? fmtCost(Number(st.total_cost_usd || 0) / n) : "—")}</dl>`;
+    if (!Number(st.total_cost_usd || 0)) html += `<div class="dm-note">All metered spend is $0 — usage is on flat-rate / plan models.</div>`;
+    if (mods.length) {
+      html += `<div class="dm-sec">By model</div><div class="dm-tablewrap"><table class="dm-table"><thead><tr><th>Model</th><th>Calls</th><th>Spend</th></tr></thead><tbody>${mods.map(([key, m]) => `<tr><td>${esc(key)}</td><td>${m.calls || 0}</td><td>${fmtCost(m.cost_usd)}</td></tr>`).join("")}</tbody></table></div>`;
+    }
+    openDetail("Spend", html);
+  }
+
   document.addEventListener("click", (e) => {
     const t = e.target;
     if (!t || !t.closest) return;
@@ -743,7 +892,7 @@
     const fr = t.closest(".feed-row[data-mid]");
     if (fr) { if (fr.dataset.mid) openMessageModal(fr.dataset.mid); return; }
     const kpi = t.closest(".kpi");
-    if (kpi) { openStatsModal(); return; }
+    if (kpi) { openKpiModal(kpi); return; }
     const life = t.closest("#lifetime div");
     if (life) { openStatsModal(); return; }
     if (t.id === "detail") { closeDetail(); return; }

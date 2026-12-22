@@ -85,3 +85,40 @@ async def test_message_detail_endpoint(env):
         assert m["thread_id"].startswith("spcth_")
         miss = await hc.get("/api/message/msg_spcdoesnotexist")
         assert miss.status_code == 404 and miss.json()["error"] == "not_found"
+
+
+async def test_api_messages_filters_and_brief_shape(env):
+    await register(env, "mainframe", "mainframe")
+    await register(env, "omnibook", "omnibook")
+    async with mcp_session(env["mcp"]("mainframe")) as s:
+        ok = await call_json(s, "ask_agent", system="omnibook", message="filter test message")
+        assert ok["ok"] and ok["state"] == "answered"
+    async with httpx.AsyncClient(base_url=env["base"]) as hc:
+        d = (await hc.get("/api/messages")).json()
+        assert d["ok"] is True and d["count"] >= 1
+        m = d["messages"][0]
+        assert m["id"] == ok["message_id"] and m["state"] == "answered"
+        for key in ("delivery_ms", "latency_ms", "reply", "error", "text", "from", "to"):
+            assert key in m
+        assert (await hc.get("/api/messages", params={"state": "failed"})).json()["count"] == 0
+        assert (await hc.get("/api/messages", params={"state": "created,delivered,awaiting"})).json()["count"] == 0
+        assert (await hc.get("/api/messages", params={"since": "2099-01-01"})).json()["count"] == 0
+        one = (await hc.get("/api/messages", params={"limit": 1})).json()
+        assert len(one["messages"]) == 1 and one["messages"][0]["id"] == ok["message_id"]
+
+
+async def test_fail_unresolved_marks_stale_pending_messages(env):
+    store = env["core"].store
+    now = "2026-12-22T00:00:00+00:00"
+    store.insert_message({"id": "msg_spcstale1", "thread_id": "spcth_test", "from_sys": "a", "to_sys": "b",
+                          "text": "stuck", "delivery": "steer", "state": "delivered", "created_at": now})
+    store.insert_message({"id": "msg_spcstale2", "thread_id": "spcth_test", "from_sys": "a", "to_sys": "b",
+                          "text": "stuck2", "delivery": "steer", "state": "awaiting", "created_at": now})
+    store.insert_message({"id": "msg_spcok", "thread_id": "spcth_test", "from_sys": "a", "to_sys": "b",
+                          "text": "fine", "delivery": "steer", "state": "answered", "created_at": now})
+    n = store.fail_unresolved("interrupted", "switchboard restarted before the reply landed")
+    assert n == 2
+    for mid in ("msg_spcstale1", "msg_spcstale2"):
+        row = store.get_message(mid)
+        assert row["state"] == "failed" and row["error_code"] == "interrupted"
+    assert store.get_message("msg_spcok")["state"] == "answered"
