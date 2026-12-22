@@ -13,7 +13,8 @@ from .store import Store
 
 
 def _new_msg_id() -> str:
-    return "evcmsg_" + uuid.uuid4().hex[:16]
+    # OpenCode requires message ids to start with "msg_"; keep ours recognisable: msg_evc<20 hex>
+    return "msg_evc" + uuid.uuid4().hex[:20]
 
 
 def _new_thread_id() -> str:
@@ -366,7 +367,7 @@ class Conversation:
             f"\"{(msg['text'] or '')[:100]}\":\n\n{snippet}\n\n"
             f"(message {msg['id']} — the reply is recorded; continue the thread with ask_eve if needed)"
         )
-        note_id = "evcnote_" + msg["id"].split("_", 1)[-1]
+        note_id = "msg_evn" + str(msg["id"])[-20:]
         try:
             await client.synthetic(
                 caller_session, message_id=note_id, text=note,
