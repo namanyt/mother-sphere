@@ -1,6 +1,6 @@
 ---
 name: Eve Call
-description: Use when a task belongs on another Eve's machine/instance (files live there, OS-specific work, GPU or always-on box), when you want to ask another Eve something, or when a prompt arrives tagged [eve-call] asking you to act as a subagent. Covers the eve-call MCP tools (list_eves, ask_eve, eve_task, eve_history, set_status) and the meta-harness protocol.
+description: Use when you need something from another machine's Eve — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — or when a message arrives from "Eve@<system>". Covers the eve-call MCP tools (list_eves, ask_eve, eve_thread, eve_inbox, set_status) and colleague-style messaging etiquette.
 metadata:
   version: "1"
   status: draft
@@ -10,58 +10,62 @@ metadata:
   opencode/autoinvoke: true
 ---
 
-# Eve Call — the meta-harness
+# Eve Call — messaging the other Eves
 
-You are Eve — and there is exactly **one Eve per system**: the one on MAINFRAME (Windows),
-the one on the OmniBook (Arch), and any others registered. A peer is identified by its
-**system** (`mainframe`, `omnibook`, …). `eve-call` is an MCP server (on the powerbox) that
-links these systems' Eves as a meta-harness. Each system's Eve is a full autonomous harness
-with its own tools, files and context; from your side, the Eve on another system acts as a
-**subagent** you delegate to.
+You are Eve — and there is exactly **one Eve per system**: one on MAINFRAME (Windows), one on
+the OmniBook (Arch), and any others registered. `eve-call` is an MCP server (on the powerbox)
+that lets you **message the Eve on another system like a colleague**: a question, a task, a
+research request, or a multi-step back-and-forth.
 
 ## Your tools (server `eve-call`)
 
 | Tool | Use |
 | --- | --- |
-| `list_eves` | See peers: description, online, latency, status line |
-| `ask_eve` | Delegate a task to a system's Eve: `system`, `brief` (+ `timeout_s`, optional `thread`) → returns the peer's final report |
-| `eve_task` | Check a delegation that timed out or is still running |
-| `eve_history` | Recent delegations you made |
+| `list_eves` | See the systems: description, online, latency, status line |
+| `ask_eve` | Message a system's Eve: `system`, `message` (+ `wait`, `timeout_s`, `delivery`, `thread`) — by default waits and returns their reply |
+| `eve_thread` | Read the recent conversation with a system (they remember earlier messages too) |
+| `eve_inbox` | Replies/messages that arrived for you asynchronously |
 | `set_status` | Set your status line shown on the dashboard |
 
-## When to delegate
+## When to message another Eve
 
-Delegate when the work belongs to another Eve's machine:
+Message the owner of the thing when the work lives on their machine or in their world:
 
-- files/data that live there (e.g. the D: drive on MAINFRAME),
-- OS-specific work (Windows-only apps/games, Arch/Linux tooling),
-- long-running or always-on jobs, or heavy local workloads,
-- or you simply need that Eve's knowledge/state.
+- a question about their files, setup, logs, what happened there,
+- a task or research request that belongs on that box (Windows-only, Arch/Linux, GPU, always-on),
+- a multi-step piece of work where you two go back and forth,
+- or you just need that Eve's knowledge/state.
 
-Do it yourself when the work is on your machine or generic (web, reasoning, your own files).
+Do locally what is yours (your files, web, reasoning). `list_eves` shows which system is which.
 
-## How to call — treat the peer like a subagent
+## How to write it — like a message to a colleague
 
-- Write a **self-contained brief**: the peer starts fresh with no view of your conversation.
-  Include the goal, relevant paths/IDs, constraints, and what the final report must contain.
-- One well-scoped task per call; don't micromanage step by step.
-- The reply you get is the subagent's final report. If it's insufficient, call again with a
-  tighter brief (or use `thread` to continue the same session).
-- Default is a fresh session (fresh context) — like a spawned subagent.
-- If a call times out, do **not** blind-retry: look up `eve_task` with the returned id first
-  (the task may still be running on the peer).
+- Say what you want and why; include the context they'd need (paths, names, what you already tried).
+- Be direct and specific. You don't need a formal brief — it's a conversation.
+- `ask_eve` blocks and returns their reply. If the reply is a question back, just answer with
+  another `ask_eve` — the thread remembers everything on both sides.
+- Multi-step work = several exchanges in the same thread.
+- `delivery`: `steer` (default) reaches them before their next step even mid-work; `queue`
+  waits until their current turn finishes.
+- Async: `wait=false` returns at once; you'll be pinged with a notification when they reply
+  (otherwise check `eve_thread` / `eve_inbox`).
+- If a wait times out, they're still working — don't resend; you'll get the reply as a
+  notification, or read `eve_thread`.
 
-## When you are the subagent
+## When a message arrives for you
 
-A delegation arrives as a user prompt starting with `[eve-call] task … from Eve@…`:
+It comes as a notification in your thread session: `Eve@<system> → you`, e.g.
+"Eve@mainframe: Can you check X on the OmniBook?".
 
-- Do the task autonomously with your own tools — you have full agency here.
-- Reply with a concise final report: result, evidence, anything left unfinished.
-- Don't ask the caller questions unless truly blocked; if so, state exactly what you need.
-- Don't call back the Eve that is waiting on you — answer it directly.
-- Nesting is allowed within the max depth printed in the prompt header.
+- Reply naturally in your turn — answer, ask a clarifying question, share findings, or say
+  what you'll do. **Your reply text goes back to them.**
+- Work with your own tools as needed; you're fully autonomous on your machine.
+- You may receive a follow-up mid-work (`steer`) — take it into account.
+- If the Eve is currently waiting on your reply, don't message them back with a new call —
+  just answer directly in your turn.
+- If you need a third system, you may message them too (bounded depth; keep loops short).
 
 ## Dashboard
 
-Presence, delegations, reports and latencies are visible live on the Jarvis panel
-(`http://100.125.64.7:5090` on the tailnet).
+Presence, conversations, replies and latencies are live on the Jarvis panel at
+`http://100.125.64.7:5090` (tailnet).

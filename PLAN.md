@@ -1,30 +1,30 @@
 # eve-call — plan
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
-> State: **M0 (plan + scaffold)** · revised 2026-12-22 with the meta-harness model · port **5090** · repo `D:\Dev\eve-call`
+> State: **M0.7** (plan) · port **5090** · repo `D:\Dev\eve-call`
 
 ## 1. What it is
 
 A service on the powerbox that links the Eves' OpenCode instances as a **meta-harness**:
 
-- Every connected OpenCode instance is a full autonomous harness (own sessions, agents, skills, tools, MCP, machine).
-- To every other Eve, each peer is a **subagent**: you hand it a self-contained brief, it works autonomously on its own machine and returns a final report.
-- eve-call routes, tracks and times those delegations (MCP tools for the Eves) and shows everything live on a Jarvis-style dashboard.
+- Every connected system runs one Eve (full autonomous harness: sessions, agents, skills, tools, MCP, files).
+- **Eves talk like colleagues** — you message the Eve on another system the way a human asks another human: a
+  question, a request/task, research, or an ongoing multi-step back-and-forth.
+- eve-call delivers messages, keeps the conversation history, pings you when someone replies, and shows it all
+  live on a Jarvis-style dashboard.
 
-**Rule — one Eve per system.** Each machine runs exactly one Eve (one OpenCode service).
-A registry entry is a **system** (`mainframe`, `omnibook`, …), not a separate persona: it is
-Eve on that box. Identities are system ids; the config/registry rejects duplicates for the
-same system or host.
+**Rule — one Eve per system.** Each machine runs exactly one Eve (one OpenCode service). Registry entries are
+**systems** (`mainframe`, `omnibook`, …) identified by system id — not separate personas.
 
 ## 2. Topology
 
 ```
                   ┌─────────────────────── powerbox (tailnet 100.125.64.7) ──────────────────────┐
                   │  eve-call  ·  :5090                                                         │
-                  │    /mcp/mainframe , /mcp/omnibook   ← MCP Streamable HTTP (per-Eve identity)│
+                  │    /mcp/mainframe , /mcp/omnibook   ← MCP Streamable HTTP (per-system identity)│
                   │    /            Jarvis dashboard (HTML/JS + SSE /api/events)               │
-                  │    /api/state   snapshot (nodes, tasks, stats)                              │
-                  │    ./data/eve-call.db  SQLite (tasks, messages)                             │
+                  │    /api/state   snapshot (nodes, threads, stats)                            │
+                  │    ./data/eve-call.db  SQLite (threads, messages)                           │
                   └───────────────┬─────────────────────────────────────────────┬───────────────┘
               Tailscale + Basic  │ (opencode:<service password>)              │
                                  ▼                                             ▼
@@ -34,84 +34,95 @@ same system or host.
                      └────── eve-call added as remote MCP in each Eve's opencode.jsonc ───────┘
 ```
 
-**Peer facts (probed 2026-12-22):**
 - MAINFRAME — http://100.64.69.63:28894, OpenCode V2.6.6, listens `0.0.0.0`.
 - OmniBook — http://100.87.100.38:49374, OpenCode V2, listens `0.0.0.0`.
-- MAINFRAME → OmniBook `GET /api/info` → **401** (reachable, auth required).
-- Auth = HTTP Basic, username `opencode`, password from `opencode service get password` on each machine (env vars; never committed).
-- powerbox (tailnet `100.125.64.7`) runs Docker services (collective-brain MCP, Open WebUI, Qdrant, Jellyfin).
+- Auth = HTTP Basic `opencode:<password>` (`opencode service get password` on each machine; env vars only).
+- powerbox (`100.125.64.7`) runs Docker services; Tailscale reaches both peers.
 
-## 3. Meta-harness model (the core design)
+## 3. Interaction model — like messaging a colleague
 
-| OpenCode concept | eve-call equivalent |
-|---|---|
-| `subagent` tool + `mode: subagent` agents | `ask_eve(eve, brief)` → a peer Eve runs the task |
-| subagent `description` (model picks an agent from it) | **system cards** — one per system/Eve (id, label, description/capabilities) shown by `list_eves` |
-| "fresh context in their own child sessions" | delegation = a **fresh session** on the target (`POST /api/session`), no prior context — brief must be self-contained |
-| child runs in background; parent gets a report when child goes idle | prompt → `POST /api/experimental/session/{id}/wait` → read last assistant message = **report** |
-| child can't launch subagents (General) — ours can | recursion allowed with guardrails (depth, cycle/busy checks) |
+### Conceits
 
-**Delegation flow (one `ask_eve`):**
+- **Thread** = the ongoing conversation between two systems (`mainframe ⇄ omnibook`) — a DM that persists.
+  (Optional named threads later.)
+- **Thread sessions** = each side gets its own OpenCode session for that thread on its own server — its "chat
+  window". Created lazily via `POST /api/session` (title `eve-call · with <peer>`, metadata `{eve_call:{thread}}`).
+  - A's thread session receives the messages **B sends to A**; B's thread session receives messages **A sends to B**.
+  - Each side keeps the relationship's context; the session remembers past exchanges for that peer.
+- **Incoming message = synthetic notification.** eve-call delivers into the recipient's thread session with
+  `POST /api/session/{id}/synthetic` — *"a message the model reads as user input but the user didn't type, such
+  as a notification; starts the agent"*:
+  - `text`: the message
+  - `description`: short transcript label (`Eve@omnibook → you`)
+  - `metadata`: `{eve_call:{message_id, thread_id, from, to}}`
+  - `delivery`: **`steer`** (delivered before the agent's next model call, even mid-work) or **`queue`**
+    (delivered when the current turn finishes)
+  - `resume: true` → the session wakes and the Eve answers in its turn.
+- **Reply = the assistant text the thread session produces when it goes idle.** eve-call waits on the session
+  (`POST /api/experimental/session/{id}/wait`) and reads new messages (`GET /api/session/{id}/message`);
+  the new assistant message is the reply.
+- **Anything goes**: a question, a task, research, or multi-step work. If the peer answers with a clarifying
+  question, the caller just replies in the same thread — both sides still see the full thread context.
+- **Both ends can start a turn.** While the peer is mid-work you can add info: `steer` interrupts before its
+  next model call, `queue` waits for the current turn to end.
+- **Async + ping**: `ask_eve(..., wait=false)` returns right away. When the reply lands, eve-call records it and
+  (if it knows the caller's origin session from MCP `_meta["ai.opencode/sessionID"]`) pushes a synthetic
+  notification into that session so the caller gets pinged; otherwise it waits in `eve_inbox`.
+- **Timeout ≠ cancel**: `ask_eve` may time out waiting (default 600 s) — the peer is still working. The reply
+  arrives later as a notification, or read `eve_thread`.
+
+### One round-trip
 
 ```
-caller Eve ── MCP ask_eve(eve="omnibook", brief="…") ─▶ eve-call
-eve-call ─▶ POST /api/session {title, metadata:{eve_call:{task_id, from, depth}}}   → session_id
-eve-call ─▶ POST /api/session/{session_id}/prompt {text: <templated brief>, metadata:{…}}
-eve-call ─▶ POST /api/experimental/session/{session_id}/wait                        (blocks until idle)
-eve-call ─▶ GET  /api/session/{session_id}/message?order=desc&limit=N               → last assistant text
-eve-call ─┘ returns report + task_id + duration to caller; logs; SSE to dashboard
+Eve@mainframe (session S)
+  │ ask_eve(system="omnibook", message="Check X on D:. Which drive is it on?")
+  ▼
+eve-call
+  ├─ synthetic(thread_session omnibook⇄mainframe, text="Check X on D:…",
+  │            description="Eve@mainframe → you", delivery=steer, resume=true)
+  │      → OmniBook thread session wakes; the Eve reads it, works with its own tools,
+  │        replies (assistant text: findings, or a question back)
+  ├─ wait(thread session) → GET messages → new assistant text = reply
+  ├─ record both sides, SSE to dashboard
+  └─ return reply as the tool result (or deliver as notification if wait=false)
 ```
 
-**Prompt template sent to the target:**
+### Guardrails
 
-```
-[eve-call] task <task_id> · from Eve@<caller> · depth <n>/<max>
-You are the subagent for this task: work autonomously with your own tools, then reply
-with a concise final report (what you did/found, results, anything unfinished).
-If blocked, say plainly what blocked you.
----
-<brief>
-```
-
-**API surface used (from `https://opencode.ai/docs/openapi.json`, verified 2026-12-22):**
-
-| Call | Shape |
-|---|---|
-| `POST /api/session` | body `{id?, parentID?, title?, agent?, model?, location?, metadata?, permissions?}` → `Session.Info` (`location` defaults to server cwd) |
-| `POST /api/session/{id}/prompt` | body `{text*, files?, agents?, skills?, metadata?, delivery?, resume?}` → queued inbox item; **async** — returns when queued |
-| `POST /api/experimental/session/{id}/wait` | blocks; `204` when the agent stops running (experimental) |
-| `GET /api/session/{id}/message` | `?order=desc&limit=N` → `{data:[Session.Message.Info], cursor}`; assistant msgs: `content:[{type:"text",text},…]`, `finish`, `error?`; idle msg has `outcome` |
-| `POST /api/session/{id}/agent` | `{agent}` — switch agent from next turn |
-| `GET /api/info` | server identity/version/urls (health); `/api/agent` + `/api/model/default` for cards |
-
-**Guardrails for an all-agentic mesh:**
-- **Cycle/busy lock** — while A waits on B, a call from B to A is refused with a note to answer the waiting caller inline (prevents deadlock & ping-pong loops).
-- **Depth limit** — `depth` carried in metadata; max default 3; deeper asks get an explanatory error.
-- **Concurrency cap** — per-target in-flight cap (default 2); extra tasks queue.
-- **Timeout** — `timeout_s` bounds the wait, not the task: on timeout return `task_id` status `running`; caller can `eve_task(task_id)` later; eve-call keeps watching and records the report when it lands.
-- **Idempotency** — pass our `task_id` as prompt `id` so retries don't double-send.
+- **Don't interrupt a waiting caller**: if A is blocked in `ask_eve` waiting on B, a B→A message is refused
+  with a note ("Eve@mainframe is waiting on your reply — answer directly in your turn").
+- **Nesting OK, bounded**: B may ask C while working for A; `depth` travels in metadata (max 3).
+- **One active turn per thread session**: messages arriving mid-turn use `steer`/`queue`.
+- **Idempotent**: pass our message id as the synthetic/prompt `id` so retries don't duplicate.
+- **Loop fuse** (later): same-pair burst limit auto-pauses the thread briefly.
 
 ## 4. MCP tools (v0)
 
-Caller identity = endpoint (`/mcp/<id>`).
+Caller identity = endpoint (`/mcp/<system>`).
 
 | Tool | Args | Behaviour |
 |---|---|---|
-| `list_eves` | — | agent cards: description, online, latency, last seen, status line |
-| `ask_eve` | `system`, `brief`, `timeout_s=600`, `thread?` | delegate to Eve on that system → blocking wait → returns report + task id/duration |
-| `eve_task` | `task_id` | status/result of a delegation (after timeout) |
-| `eve_history` | `system?`, `limit=10` | recent delegations you made |
-| `set_status` | `text` | set your status line on the dashboard |
-| `broadcast` *(later)* | `brief` | delegate to every other Eve |
+| `list_eves` | — | system cards: description, online, latency, last seen, status line |
+| `ask_eve` | `system`, `message`, `wait=true`, `timeout_s=600`, `delivery="steer"`, `thread?` | send a message to Eve on `system`; with `wait` returns their reply; `wait=false` returns a message id (reply comes as a notification / `eve_inbox`) |
+| `eve_thread` | `system`, `limit=20` | conversation transcript with a system |
+| `eve_inbox` | `limit=20` | messages/replies delivered to you asynchronously |
+| `set_status` | `text` | your status line on the dashboard |
+| `broadcast` *(later)* | `message` | send the same message to every other system |
 
-## 5. The skill — `skills/eve-call/SKILL.md` (portable, goes on every Eve)
+## 5. The skill — `skills/eve-call/SKILL.md`
 
-Teaches each Eve the meta-harness protocol and is installed on every instance:
+Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-call/SKILL.md`):
 
-- where: repo `skills/eve-call/SKILL.md` → copy to `~/.config/opencode/skills/eve-call/SKILL.md` on each machine (or project `.opencode/skills/`, or via skillvault on vault-enabled Eves)
-- what it says: your eve-call tools; **when to delegate** (data/OS/jobs on another machine) vs do locally; **how to write a subagent-style brief**; **how to behave when you are the subagent** (`[eve-call] task …` prompt → work autonomously, reply with final report, don't bounce questions back, don't call the waiting caller); timeout/`eve_task` etiquette; dashboard pointer.
-- frontmatter: `name`, `description` (auto-invoke trigger), `metadata.opencode/autoinvoke: true`.
-- (Later option: serve the same skill from the MCP server via the `io.modelcontextprotocol/skills` extension — advertised as `eve-call:<skill>`.)
+- **What the network is**: one Eve per system; other systems' Eves are colleagues you can message.
+- **When to message**: questions of fact/state that live on their machine, tasks and research, or a multi-step
+  collaboration. Do locally what is yours; message the owner of the thing.
+- **How to write it**: like a message to a colleague — say what you want and why, include the context they'd
+  need, ask for the exact answer you need; short is fine; you can follow up in the same thread (they remember).
+- **When you receive one** (`Eve@<system> → you` notification): reply naturally in your turn — answer, ask a
+  clarifying question, share findings, or say what you'll do. Your final text goes back to them.
+- **Async**: you may get pinged with a reply later; check `eve_thread` / `eve_inbox` when in doubt.
+- **Etiquette/guardrails**: don't message the Eve that is currently waiting on you — answer directly; keep
+  loops short; respect the depth note.
 
 ## 6. Components
 
@@ -119,30 +130,45 @@ Teaches each Eve the meta-harness protocol and is installed on every instance:
 |---|---|---|
 | Runtime | **Python 3.12** | powerbox-friendly, solid MCP SDK |
 | Web + API | **FastAPI + uvicorn** | dashboard, `/api/*`, SSE |
-| MCP | official **MCP Python SDK** (FastMCP, Streamable HTTP), one scoped server per Eve at `/mcp/<id>` | OpenCode config: `type: remote`, `oauth: false`; default tool-execution timeout 12 h |
+| MCP | official **MCP Python SDK** (FastMCP, Streamable HTTP), one scoped server per system at `/mcp/<id>` | OpenCode client config: `type: remote`, `oauth: false`; default tool timeout 12 h |
 | Peer HTTP | **httpx** (async) | Basic auth to OpenCode servers |
-| Storage | **SQLite** `./data/eve-call.db` | tasks, messages, events |
+| Storage | **SQLite** `./data/eve-call.db` | threads, messages, tasks |
 | Dashboard | **vanilla HTML/CSS/JS**, no build step | SSE + snapshot, SVG/canvas animation |
 | Deploy | **Dockerfile + docker-compose.yml**, volume `./data`, `.env` | `restart: unless-stopped`, port **5090** |
 
+**OpenCode API used (verified against `/docs/openapi.json`, 2026-12-22):**
+
+| Call | Shape |
+|---|---|
+| `POST /api/session` | `{id?, parentID?, title?, agent?, model?, location?, metadata?, permissions?}` → `Session.Info` |
+| `POST /api/session/{id}/synthetic` | `{id?, text*, description?, metadata?, delivery?, resume?}` → message the model reads as user input; **starts the agent** unless `resume:false` |
+| `POST /api/session/{id}/prompt` | `{id?, text*, files?, agents?, skills?, metadata?, delivery?, resume?}` → user message (queued) |
+| `delivery` enum | `steer` = before next model call, even mid-work · `queue` = after current turn (sending defaults to `steer`) |
+| `POST /api/experimental/session/{id}/wait` | blocks until the agent stops in this server process; `204` (experimental) |
+| `GET /api/session/{id}/message` | `?order=desc&limit=N` → `{data:[…], cursor}`; assistant `content:[{type:"text",text},…]`, `finish`, `error?`; idle has `outcome` |
+| `GET/PATCH/DELETE /api/session/{id}/inbox…` | pending items; patch `delivery` (steering wakes execution), delete cancels |
+| `GET /api/info` · `/api/agent` · `/api/model/default` | health/presence · agent list · default model |
+
 ## 7. Data model
 
-- `tasks(id, from_id, to_id, depth, title, brief, session_id, status, report, error, created_at, started_at, finished_at, duration_ms)` — status: `queued|running|done|failed|timeout|cancelled`.
-- `threads(pair_key, last_task_id)` — optional continuation pointer (only for `thread`/reuse).
-- in-memory event ring (~200) for the dashboard snapshot + SSE.
+- `threads(id, system_a, system_b, topic?, session_a, session_b, created_at, last_used_at)` — session_a = A's
+  OpenCode session for this thread (where B's messages land), session_b = B's.
+- `messages(id, thread_id, from_sys, to_sys, text, delivery, created_at, delivered_at, reply_to?, status)`.
+- `asks(id, message_id, from_sys, to_sys, caller_session, deadline, state)` — pending waits / notifications.
+- In-memory event ring (~200) for dashboard snapshot + SSE.
 
 ## 8. Dashboard ("Jarvis")
 
-- Header: `EVE · CALL — LINK CONTROL`, clock, uptime, `ALL LINKS NOMINAL`.
-- Center: node graph — glowing orb per Eve, wire arcs; on a delegation a pulse travels caller → target, report pulse comes back.
-- Left: node cards — LED, name, latency, status line, description.
-- Right: live activity feed — `13:52:07 mainframe → omnibook "check RDR2 logs" · 18.4 s · ok`.
-- Footer stats: tasks today, avg latency, active tasks.
-- SSE events: `presence`, `status`, `call.started`, `call.completed`, `call.failed`, `call.timeout`.
+- Header `EVE · CALL — LINK CONTROL`, clock, uptime, `ALL LINKS NOMINAL`.
+- Center: node graph — orb per system, wire arcs; a message makes a pulse travel caller → target, reply pulse back.
+- Left: system cards (LED, name, latency, status line, description).
+- Right: live feed — `13:52:07 mainframe → omnibook "check RDR2 logs" · reply in 18.4 s`.
+- Footer stats: messages today, avg reply latency, open threads.
+- SSE events: `presence`, `status`, `message.sent`, `message.delivered`, `message.reply`, `message.timeout`.
 
-## 9. Client wiring on each Eve (final step)
+## 9. Client wiring on each Eve
 
-`~/.config/opencode/opencode.jsonc` on each machine:
+`~/.config/opencode/opencode.jsonc`:
 
 ```jsonc
 {
@@ -158,7 +184,7 @@ Teaches each Eve the meta-harness protocol and is installed on every instance:
 }
 ```
 
-Tools arrive as `<server>_<tool>` (Code Mode: grouped under the `eve-call` server). Skill install: copy `skills/eve-call/` → `~/.config/opencode/skills/eve-call/`.
+Skill install: copy `skills/eve-call/` → `~/.config/opencode/skills/eve-call/`.
 
 ## 10. Planned layout
 
@@ -175,17 +201,24 @@ Dockerfile  docker-compose.yml
 ## 11. Milestones
 
 - **M0 — plan + scaffold + git** ✅ (`7de46e2`)
-- **M0.5 — meta-harness design + skill draft** ✅ (this revision)
-- **M1 — core service**: config, registry/presence, OpenCode client (`create → prompt → wait → messages`), `ask_eve` + `list_eves` over MCP; mock OpenCode servers in tests; smoke round-trip.
-- **M2 — full tools**: per-instance `/mcp/<id>`, SQLite tasks, `eve_task`/`eve_history`/`set_status`, guardrails (cycle lock, depth, concurrency, timeouts).
+- **M0.5–0.6 — meta-harness + one-Eve-per-system rule** ✅ (`da866cf`, `3c7ea8e`)
+- **M0.7 — colleague-style interaction model** ✅ (this revision)
+- **M1 — conversation core**: config, registry/presence, OpenCode client (thread session → synthetic delivery →
+  wait → read reply), thread/message store, `ask_eve` + `list_eves` + `eve_thread`; mock OpenCode servers; smoke
+  round-trip incl. clarifying-question turn and steer mid-turn.
+- **M2 — async + inbox + full tools**: `wait=false` + callback notification into caller session (via
+  `_meta.sessionID`), `eve_inbox`, `set_status`, guardrails.
 - **M3 — dashboard**: `/api/state`, SSE `/api/events`, Jarvis UI.
-- **M4 — deploy**: Dockerfile/compose → powerbox :5090; register MCP on MAINFRAME + OmniBook; install the skill on both; first real `ask_eve` hello + dashboard live.
-- **Backlog**: async asks/inbox, broadcast, MCP-served skill extension, attachments, per-instance tokens, task replay, auto-discovery.
+- **M4 — deploy**: Docker on powerbox :5090, register MCP + install skill on MAINFRAME & OmniBook, first real
+  message between the Eves, dashboard live.
+- **Backlog**: named threads, file/attachment passing, broadcast, MCP-served skill extension, tokens, replay.
 
 ## 12. Open decisions
 
 1. **Identity** — per-system path `/mcp/mainframe`, `/mcp/omnibook` (recommended) vs one URL + header?
-2. **`ask_eve` default timeout** — 600 s? (task keeps running; `eve_task` after timeout)
-3. **Default session** — fresh per delegation (subagent-style, recommended) with optional `thread` continuation — OK?
-4. **Auth v0** — open on tailnet or random token in the URL path from day one?
-5. **Agent-card descriptions** — draft wording for MAINFRAME / OmniBook in `config/eves.example.json`: edit to taste.
+2. **`ask_eve` default** — blocking (`wait=true`), `timeout_s=600`, `delivery="steer"` — good?
+3. **Threads** — one persistent DM per ordered pair (recommended), optional `thread` name later?
+4. **Async ping** — when a late reply lands, wake the caller's origin session with a synthetic notification
+   (recommended) or only put it in `eve_inbox`?
+5. **Auth v0** — open on tailnet, or token in the URL path from day one?
+6. **Wording** — agent-card descriptions / skill text: edit to taste.
