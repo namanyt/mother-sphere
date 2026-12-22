@@ -443,6 +443,15 @@ Dockerfile  docker-compose.yml
   badges only on the top-5 busiest edges (any edge/node hover reveals its badges). Routes strip
   hides routes whose endpoint lines were removed (echo-demo/rust-* test lines gone → 15 live).
   Verified 1296 (all cards visible, expand works) / 1000 / 700 no overflow.
+- **M5.10 — every tooltip is rendered by the site itself** ✅ — replaced all browser-native
+  `title` tooltips (9 static KPI tiles + 13 generated: chart bars, routes, model chips, lifetime
+  facts, model button, Go meters, stat cells, card header/LED/harness/brief) with a custom tooltip
+  engine: `data-tip` attribute → `#tip` floating panel (fixed positioning clamped to viewport,
+  320 ms hover delay, immediate on keyboard focus with `aria-describedby`, hides on mouseout /
+  Escape / scroll / resize / mousedown / detached target during re-render). Canvas hover tooltip
+  was already site-rendered. `@supports not selector(::-webkit-scrollbar)` fallback gives Firefox
+  thin themed scrollbars. Verified live: 0 `[title]` elements, 97 `data-tip`, all 11 loaded
+  resources same-origin (no CDN/fonts/external anything).
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
