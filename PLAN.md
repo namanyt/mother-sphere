@@ -434,6 +434,15 @@ Dockerfile  docker-compose.yml
   re-typed, transcripts kept). The two lost test messages were marked failed (`inbox_lost`) in the
   CDR; In flight back to 0. Both agy lines answer through native bridges (mainframe-agy 11 s,
   omnibook-agy 10.7 s).
+- **M5.9 — density pass for 6+ lines** ✅ — line cards collapse by default (header with
+  label/badge/latency/chevron, status-or-intro one-liner, inline brief stats: sent/recv/answered/
+  avg reply) and expand on click (full intro, 6-stat grid, Go meters, model button, tags);
+  6 cards at 89 px each fit the panel with no scroll (was 2343 px). Canvas: node labels are the
+  compact unique ids (full label in tooltip), sub-line just `12 ms` / `online`; edges get a
+  volume-weighted hierarchy (busy links bright/thick/fast dashes, quiet ones faint); `N calls`
+  badges only on the top-5 busiest edges (any edge/node hover reveals its badges). Routes strip
+  hides routes whose endpoint lines were removed (echo-demo/rust-* test lines gone → 15 live).
+  Verified 1296 (all cards visible, expand works) / 1000 / 700 no overflow.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
