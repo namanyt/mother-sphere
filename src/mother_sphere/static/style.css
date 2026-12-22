@@ -191,6 +191,7 @@ body {
 .viz-legend .lg.reply { background: #55d6a0; }
 .viz-legend .lg.fault { background: #ff6f7f; }
 .viz-help { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1500px) { .viz-help-more { display: none; } }
 
 /* ---------- site tooltips (rendered by the page itself — no browser-native title popups) ---------- */
 .tip {
