@@ -4,66 +4,93 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mother Sphere — LINK CONTROL</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%233fd4ff'/%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%231b6f8f' stroke-width='2'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%234cc3ff'/%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%231b6f8f' stroke-width='2'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <div id="app">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-orb"></span>
+        <span class="brand-orb" aria-hidden="true"></span>
         <span class="brand-name">MOTHER SPHERE</span>
-        <span class="brand-sub">LINK CONTROL</span>
+        <span class="brand-sub">Link Control</span>
       </div>
       <div class="topbar-right">
-        <span id="link-status" class="link-status nominal">ALL LINKS NOMINAL</span>
+        <span id="link-status" class="status-pill neutral"><span class="dot"></span><span class="status-text">Loading…</span></span>
         <span id="clock" class="clock">--:--:--</span>
         <span id="uptime" class="uptime">up —</span>
       </div>
     </header>
 
-    <main class="layout">
-      <aside class="panel lines-panel">
-        <div class="panel-head"><span>LINES</span><span id="line-count" class="panel-sub">0</span></div>
-        <div id="system-cards" class="cards"></div>
-      </aside>
+    <section class="kpis" aria-label="Key metrics">
+      <div class="kpi-group">
+        <div class="kpi" title="Messages created today (UTC)">
+          <span class="kpi-label">Messages today</span><span class="kpi-value" id="k-today">0</span>
+        </div>
+        <div class="kpi" title="Answer seizure ratio — answered ÷ attempts">
+          <span class="kpi-label">ASR</span><span class="kpi-value" id="k-asr">—</span>
+        </div>
+        <div class="kpi" title="Average call duration — time from delivery to reply">
+          <span class="kpi-label">Avg reply</span><span class="kpi-value" id="k-avg">—</span>
+        </div>
+        <div class="kpi" title="95th percentile reply time">
+          <span class="kpi-label">P95 reply</span><span class="kpi-value" id="k-p95">—</span>
+        </div>
+        <div class="kpi" title="Post-dial delay — time from creation to delivery">
+          <span class="kpi-label">Delivery</span><span class="kpi-value" id="k-pdd">—</span>
+        </div>
+      </div>
+      <div class="kpi-group">
+        <div class="kpi" title="Messages awaiting delivery or a reply">
+          <span class="kpi-label">In flight</span><span class="kpi-value" id="k-flight">0</span>
+        </div>
+        <div class="kpi" title="Failed messages (delivery errors or failed turns)">
+          <span class="kpi-label">Faults</span><span class="kpi-value" id="k-faults">0</span>
+        </div>
+      </div>
+      <div class="kpi-group kpi-right">
+        <div class="kpi" title="Tokens used by replies (input + output)">
+          <span class="kpi-label">Tokens</span><span class="kpi-value" id="k-tokens">0</span>
+        </div>
+        <div class="kpi" title="Model spend on replies">
+          <span class="kpi-label">Spend</span><span class="kpi-value" id="k-spend">$0</span>
+        </div>
+      </div>
+    </section>
 
-      <section class="panel board-panel">
-        <div class="panel-head"><span>SWITCHBOARD</span><span id="board-sub" class="panel-sub"></span></div>
+    <main class="layout">
+      <section class="panel lines-panel" aria-label="Lines">
+        <header class="panel-head"><h2>Lines</h2><span id="line-summary" class="panel-meta">—</span></header>
+        <div id="system-cards" class="cards"></div>
+      </section>
+
+      <section class="panel board-panel" aria-label="Switchboard">
+        <header class="panel-head"><h2>Switchboard</h2><span id="board-meta" class="panel-meta"></span></header>
         <div class="board-wrap">
-          <svg id="graph" viewBox="0 0 860 520" preserveAspectRatio="xMidYMid meet" aria-label="Mother Sphere link graph"></svg>
-          <div id="board-hint" class="board-hint">no lines yet — onboard an Eve at <code>/hello</code></div>
+          <svg id="graph" viewBox="0 0 800 420" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Mother Sphere link graph"></svg>
+          <div id="board-hint" class="board-hint">No lines yet — onboard an Eve at <code>/hello</code></div>
         </div>
         <div class="traffic">
-          <div class="traffic-head"><span>TRAFFIC · LAST 24H</span><span id="traffic-peak" class="panel-sub"></span></div>
-          <div id="traffic-bars" class="traffic-bars"></div>
+          <div class="traffic-head">
+            <span class="traffic-title">Traffic <span class="dim">· messages per hour · last 24 h</span></span>
+            <span id="traffic-peak" class="dim"></span>
+          </div>
+          <div id="traffic-bars" class="traffic-bars" aria-hidden="true"></div>
+          <div class="traffic-axis" aria-hidden="true"><span>24 h ago</span><span>18 h</span><span>12 h</span><span>6 h</span><span>now</span></div>
         </div>
       </section>
 
-      <aside class="panel cdr-panel">
-        <div class="panel-head"><span>CDR / ACTIVITY</span><span class="panel-sub live"><span class="live-dot"></span>LIVE</span></div>
+      <section class="panel activity-panel" aria-label="Activity">
+        <header class="panel-head"><h2>Activity</h2><span class="panel-meta live"><span class="live-dot"></span>Live</span></header>
         <div id="feed" class="feed"></div>
-      </aside>
+      </section>
     </main>
-
-    <footer class="statsbar">
-      <div class="stat"><span class="stat-k">MESSAGES TODAY</span><span class="stat-v" id="st-today">0</span></div>
-      <div class="stat"><span class="stat-k">ASR</span><span class="stat-v" id="st-asr">—</span></div>
-      <div class="stat"><span class="stat-k">ACD · AVG REPLY</span><span class="stat-v" id="st-latency">—</span></div>
-      <div class="stat"><span class="stat-k">P95</span><span class="stat-v" id="st-p95">—</span></div>
-      <div class="stat"><span class="stat-k">PDD · DELIVERY</span><span class="stat-v" id="st-pdd">—</span></div>
-      <div class="stat"><span class="stat-k">TOKENS</span><span class="stat-v" id="st-tokens">0</span></div>
-      <div class="stat"><span class="stat-k">SPEND</span><span class="stat-v" id="st-cost">—</span></div>
-      <div class="stat"><span class="stat-k">IN FLIGHT</span><span class="stat-v" id="st-pending">0</span></div>
-      <div class="stat"><span class="stat-k">FAULTS</span><span class="stat-v" id="st-failed">0</span></div>
-      <div class="stat"><span class="stat-k">THREADS</span><span class="stat-v" id="st-threads">0</span></div>
-      <div class="stat"><span class="stat-k">ONLINE</span><span class="stat-v" id="st-online">0</span></div>
-    </footer>
   </div>
+
   <div id="model-picker" class="overlay" hidden>
     <div class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title">
       <div class="picker-head"><span id="picker-title">MODEL PICKER</span><button type="button" id="picker-close" class="picker-x" aria-label="Close">✕</button></div>
-      <input id="picker-search" class="picker-search" type="search" placeholder="search models… (name, provider, id, variant)" autocomplete="off" spellcheck="false" />
+      <input id="picker-search" class="picker-search" type="search" placeholder="Search models — name, provider, id, variant" autocomplete="off" spellcheck="false" />
       <div id="picker-list" class="picker-list"></div>
       <div id="picker-hint" class="picker-hint"></div>
     </div>

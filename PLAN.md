@@ -310,6 +310,13 @@ Dockerfile  docker-compose.yml
   creation; dashboard line cards get a MODEL button → searchable picker overlay (search by name/provider/id/variant,
   Enter picks first, Esc closes); server-side `query`/`q` filter on `list_models` + `/api/models/<system>`;
   `line.model` event + feed line. 23 tests green.
+- **M3.8 — UI redesign pass (NN/g-grounded)** ✅ — rebuilt dashboard on NN/g 10 heuristics + dashboard/preattentive
+  guidelines: sans-serif UI type scale (12px min captions, mono only for ids/refs), hierarchy brand → KPI strip →
+  lines/graph/activity, grouped KPI strip at top with definitions in tooltips, line cards as stat grids +
+  linear Go-plan meters (R/W/M), graph node ring + latency sub-label with range-ring ambience, traffic bar chart
+  with axis labels, activity feed merges sent+reply into one row per message with status glyph + text + colour
+  (never colour-only), restrained palette + focus states + prefers-reduced-motion. Theme kept: single-view
+  Jarvis "link control".
 - **M4 — deploy** ✅ — Dockerfile/compose (+ static in wheel) → powerbox `~/mother-sphere`, container
   `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME + OmniBook both onboarded via `sphere` MCP
   (`mcp.servers.sphere` + skill; real GO plan meters: workspace Personal, roll 5% / wk 11% / mo 41%).
