@@ -191,7 +191,8 @@
 
   function modelRow(s) {
     ensureModels(s.id);
-    return `<div class="model-row"><span class="model-k">Model</span><button type="button" class="model-btn" data-system="${esc(s.id)}" title="Search and choose a model">${esc(modelLabel(s))}</button></div>`;
+    const label = modelLabel(s);
+    return `<div class="model-row"><span class="model-k">Model</span><button type="button" class="model-btn" data-system="${esc(s.id)}" title="Choose a model — current: ${esc(label)}">${esc(label)}</button></div>`;
   }
 
   function planMeters(plan) {
@@ -253,7 +254,6 @@
       ls.className = "status-pill alarm";
       ls.innerHTML = `<span class="dot"></span><span class="status-text">${down} link${down > 1 ? "s" : ""} down</span>`;
     } else { ls.className = "status-pill healthy"; ls.innerHTML = `<span class="dot"></span><span class="status-text">All links nominal</span>`; }
-    $("board-meta").textContent = sys.length ? `${onlineN} of ${sys.length} online` : "";
     sys.forEach((s) => ensureModels(s.id));
   }
 
