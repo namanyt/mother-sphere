@@ -470,6 +470,16 @@ Dockerfile  docker-compose.yml
   `git push powerbox main` (local remote `powerbox` = `sera@192.168.29.5:mother-sphere.git` with
   `core.sshCommand` using the id_25519 key); anything else is a sphere ask to powerbox-agy, who
   lives on the box.
+- **M5.13 — full rename: zero "eve" in the project** ✅ — scrub for the public repo: Python
+  package `mother_sphere`, MCP tools `ask_agent` / `list_agents` / `agent_thread` / `agent_inbox`,
+  bridge → `sphere_bridge.py` + native `sphere-bridge` (v2.0.0), `MOTHER_SPHERE_*` / `SPHERE_*`
+  env vars, `~/.config/sphere-bridge` + `~/.local/share/sphere-bridge`, services
+  `sphere-bridge-<id>`, `line@` headers, id prefixes `msg_spc`/`msg_spn`/`spcth_`, `SphereError`.
+  Fleet migrated live: switchboard redeployed (`EVE_CALL_DB` `eve-call.db` → `mother-sphere.db`,
+  full history intact — restored the root-owned data dir via a container helper), all 4 bridges
+  moved to `sphere-bridge` (powerbox/homelab Python ~25 MB, mainframe/omnibook native 3.5–5 MB),
+  skills refreshed on both OpenCode lines (MCP auto-refresh shows the new tool names), registry
+  cards + status lines cleaned, screenshots retaken with neutral content. Git history kept as-is.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
