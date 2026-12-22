@@ -394,6 +394,15 @@ Dockerfile  docker-compose.yml
   scales with vw. Verified 2250×1338 (s=2.1, canvas 1446×809, R=50, labels full), 1920×1080
   (s=1.57), 1296×886 (s=1), 1000×900 (s=0.78), 700×1000 (s=0.80): canvas always equals wrapper,
   no overflow.
+- **M5.5 — quiet restarts (bridges)** ✅ — the "agy updated its card / went offline" feed rows were
+  the switchboard-restart race: on boot `check_presence` ran immediately against the fresh in-memory
+  hub (`last_seen=0` → "went offline"), then each bridge noticed the dead long-poll and re-registered
+  4–8 s later ("updated its card") — every deploy produced ~4 rows. Fix: `Registry.bridge_grace_s`
+  (45 s after process start, bridge lines that haven't connected in this process yet are skipped by
+  presence — no DB write, no event), and `register_bridge` publishes `registry.updated` only when
+  the card actually changed, `presence online=true` when a previously-offline bridge returns, and a
+  silent refresh otherwise. Real outages still show one "went offline" + one "is online". Live check
+  after deploy: zero presence/registry events in the 50 s after restart, all 4 lines online. Tests: 32.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
