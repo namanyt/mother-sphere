@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA = """
@@ -50,11 +51,18 @@ CREATE TABLE IF NOT EXISTS messages (
   delivered_at TEXT,
   answered_at TEXT,
   latency_ms INTEGER,
+  delivery_ms INTEGER,
   reply_text TEXT,
   error_code TEXT,
   error_text TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  type TEXT NOT NULL,
+  data TEXT NOT NULL
+);
 """
 
 _SYSTEM_FIELDS = {
@@ -64,7 +72,7 @@ _SYSTEM_FIELDS = {
 }
 _MESSAGE_FIELDS = {
     "state", "opencode_session_id", "delivered_at", "answered_at",
-    "latency_ms", "reply_text", "error_code", "error_text",
+    "latency_ms", "delivery_ms", "reply_text", "error_code", "error_text",
     "depth", "caller_session", "async_reply", "notified",
 }
 
@@ -78,6 +86,7 @@ class Store:
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._event_n = 0
         self.init_schema()
 
     def init_schema(self) -> None:
@@ -89,6 +98,7 @@ class Store:
             self._ensure_column("messages", "caller_session", "TEXT")
             self._ensure_column("messages", "async_reply", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column("messages", "notified", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column("messages", "delivery_ms", "INTEGER")
             self._conn.commit()
 
     def _ensure_column(self, table: str, col: str, decl: str) -> None:
@@ -272,21 +282,149 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    # -- events (persisted hub log) ------------------------------------------
+    def insert_event(self, ev: dict) -> None:
+        data = {k: v for k, v in ev.items() if k not in ("type", "ts")}
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO events (ts,type,data) VALUES (?,?,?)",
+                (ev.get("ts") or "", ev.get("type") or "", json.dumps(data, ensure_ascii=False)),
+            )
+            self._event_n += 1
+            if self._event_n % 200 == 0:
+                self._conn.execute(
+                    "DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET 5000)"
+                )
+            self._conn.commit()
+
+    def list_events(self, limit: int = 200) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts,type,data FROM events ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        out: list[dict] = []
+        for r in reversed(rows):
+            try:
+                d = json.loads(r["data"])
+            except Exception:
+                d = {}
+            out.append({"type": r["type"], "ts": r["ts"], **d})
+        return out
+
+    # -- usage / telecom stats ------------------------------------------------
+    @staticmethod
+    def _pct(sorted_vals: list[int], p: float) -> int | None:
+        if not sorted_vals:
+            return None
+        if len(sorted_vals) == 1:
+            return int(sorted_vals[0])
+        k = (len(sorted_vals) - 1) * p
+        f = int(k)
+        c = min(f + 1, len(sorted_vals) - 1)
+        return int(round(sorted_vals[f] + (sorted_vals[c] - sorted_vals[f]) * (k - f)))
+
     def stats(self) -> dict:
         with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT
-                  (SELECT COUNT(*) FROM threads) AS threads,
-                  (SELECT COUNT(*) FROM messages WHERE substr(created_at,1,10)=date('now')) AS messages_today,
-                  (SELECT COUNT(*) FROM messages) AS messages_total,
-                  (SELECT COUNT(*) FROM messages WHERE state='answered') AS answered,
-                  (SELECT COUNT(*) FROM messages WHERE state IN ('created','delivered','awaiting')) AS pending,
-                  (SELECT COUNT(*) FROM messages WHERE state='failed') AS failed,
-                  (SELECT AVG(latency_ms) FROM messages WHERE latency_ms IS NOT NULL) AS avg_latency_ms
-                """
-            ).fetchone()
-        d = dict(row)
-        if d.get("avg_latency_ms") is not None:
-            d["avg_latency_ms"] = int(round(d["avg_latency_ms"]))
-        return d
+            conn = self._conn
+            systems = [r["id"] for r in conn.execute("SELECT id FROM systems ORDER BY id").fetchall()]
+            threads = int(conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0])
+            online = int(conn.execute("SELECT COUNT(*) FROM systems WHERE online=1").fetchone()[0])
+            rows = conn.execute(
+                "SELECT from_sys, to_sys, state, latency_ms, delivery_ms, text, reply_text, created_at "
+                "FROM messages"
+            ).fetchall()
+
+        def _bucket() -> dict:
+            return {"sent": 0, "received": 0, "answered_out": 0, "failed_out": 0,
+                    "answered_in": 0, "failed_in": 0, "_lat": 0, "_lat_n": 0}
+
+        by_state: dict[str, int] = {}
+        lats: list[int] = []
+        dels: list[int] = []
+        total_chars = 0
+        reply_chars = 0
+        by_system: dict[str, dict] = {s: _bucket() for s in systems}
+        by_route: dict[str, dict] = {}
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        buckets = {(now - timedelta(hours=i)).strftime("%Y-%m-%dT%H"): 0 for i in range(23, -1, -1)}
+        today_prefix = now.strftime("%Y-%m-%d")
+
+        for r in rows:
+            st = r["state"] or "?"
+            by_state[st] = by_state.get(st, 0) + 1
+            if r["latency_ms"] is not None:
+                lats.append(int(r["latency_ms"]))
+            if r["delivery_ms"] is not None:
+                dels.append(int(r["delivery_ms"]))
+            total_chars += len(r["text"] or "")
+            reply_chars += len(r["reply_text"] or "")
+            a, b = r["from_sys"], r["to_sys"]
+            sa = by_system.setdefault(a, _bucket())
+            sb = by_system.setdefault(b, _bucket())
+            sa["sent"] += 1
+            sb["received"] += 1
+            if st == "answered":
+                sa["answered_out"] += 1
+                sb["answered_in"] += 1
+            elif st == "failed":
+                sa["failed_out"] += 1
+                sb["failed_in"] += 1
+            if r["latency_ms"] is not None:
+                sa["_lat"] += int(r["latency_ms"])
+                sa["_lat_n"] += 1
+            key = "--".join(sorted((a, b)))
+            rt = by_route.setdefault(key, {"route": key.replace("--", " ⇄ "), "calls": 0, "answered": 0,
+                                           "failed": 0, "_lat": 0, "_lat_n": 0})
+            rt["calls"] += 1
+            if st == "answered":
+                rt["answered"] += 1
+            elif st == "failed":
+                rt["failed"] += 1
+            if r["latency_ms"] is not None:
+                rt["_lat"] += int(r["latency_ms"])
+                rt["_lat_n"] += 1
+            if r["created_at"]:
+                try:
+                    dt = datetime.fromisoformat(r["created_at"]).astimezone(timezone.utc)
+                    hk = dt.strftime("%Y-%m-%dT%H")
+                    if hk in buckets:
+                        buckets[hk] += 1
+                except Exception:
+                    pass
+
+        lats.sort()
+        dels.sort()
+        total = len(rows)
+        answered = by_state.get("answered", 0)
+        failed = by_state.get("failed", 0)
+        awaiting = by_state.get("awaiting", 0)
+        pending = by_state.get("created", 0) + by_state.get("delivered", 0)
+        for u in list(by_system.values()) + list(by_route.values()):
+            u["avg_latency_ms"] = int(round(u["_lat"] / u["_lat_n"])) if u["_lat_n"] else None
+            u.pop("_lat", None)
+            u.pop("_lat_n", None)
+
+        return {
+            "messages_total": total,
+            "messages_today": sum(1 for r in rows if str(r["created_at"] or "")[:10] == today_prefix),
+            "threads": threads,
+            "answered": answered,
+            "failed": failed,
+            "awaiting": awaiting,
+            "pending": pending,
+            "in_flight": pending + awaiting,
+            "asr": round(answered / total, 4) if total else None,
+            "avg_latency_ms": int(round(sum(lats) / len(lats))) if lats else None,
+            "p50_latency_ms": self._pct(lats, 0.50),
+            "p95_latency_ms": self._pct(lats, 0.95),
+            "max_latency_ms": lats[-1] if lats else None,
+            "avg_delivery_ms": int(round(sum(dels) / len(dels))) if dels else None,
+            "total_chars": total_chars,
+            "reply_chars": reply_chars,
+            "minutes_of_use": round(sum(lats) / 60000.0, 2) if lats else 0.0,
+            "systems_registered": len(systems),
+            "systems_online": online,
+            "hourly": [{"hour": k, "count": v} for k, v in buckets.items()],
+            "by_system": by_system,
+            "by_route": by_route,
+        }

@@ -85,10 +85,18 @@ body {
 .fi .lat { color: var(--muted); margin-left: 6px; }
 .fi .quote { color: #8fb6cc; }
 
-.statsbar { display: flex; gap: 26px; align-items: center; padding: 0 22px; border-top: 1px solid var(--line); background: #060d18; }
-.stat { display: flex; align-items: baseline; gap: 8px; }
-.stat-k { color: var(--muted); font-size: 10px; letter-spacing: .14em; }
+.statsbar { display: flex; gap: 18px; align-items: center; padding: 0 16px; border-top: 1px solid var(--line); background: #060d18; overflow: hidden; white-space: nowrap; }
+.stat { display: flex; align-items: baseline; gap: 6px; }
+.stat-k { color: var(--muted); font-size: 9.5px; letter-spacing: .12em; }
 .stat-v { color: var(--cyan); font-size: 15px; text-shadow: 0 0 8px #3fd4ff44; }
+
+/* usage & traffic */
+.card .usage { margin-top: 6px; color: var(--cyan-dim); font-size: 10.5px; letter-spacing: .04em; }
+.traffic { border-top: 1px solid var(--line); padding: 6px 12px 8px; background: #08132155; }
+.traffic-head { display: flex; justify-content: space-between; align-items: center; font-size: 10px; letter-spacing: .14em; color: var(--cyan-dim); margin-bottom: 4px; }
+.traffic-bars { display: flex; align-items: flex-end; gap: 3px; height: 44px; }
+.traffic-bars .bar { flex: 1; background: linear-gradient(180deg, var(--cyan), #1b6f8f); min-height: 2px; border-radius: 1px 1px 0 0; opacity: .88; box-shadow: 0 0 6px #3fd4ff33; }
+.traffic-bars .bar.zero { background: #123049; opacity: .55; box-shadow: none; }
 
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 

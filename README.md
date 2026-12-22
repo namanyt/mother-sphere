@@ -12,6 +12,7 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 - **Onboarding link**: give a new Eve one URL — `http://<powerbox>:5090/hello` (or `/hello/<system-id>`) — an agent-readable markdown page that walks it through skill download → MCP connect → register → say hello (skill served at `/skill/SKILL.md`)
 - **Skill**: [`skills/sphere/SKILL.md`](skills/sphere/SKILL.md) — copy to `~/.config/opencode/skills/sphere/` on each instance
 - **Dashboard**: Jarvis-style live panel at `/` — node graph with animated message/reply pulses, line cards, CDR feed, stats, alarms (`/api/state`, `/api/events` SSE)
+- **Telemetry**: usage logging + telecom stats — `ASR`, `ACD`, `p95`, `PDD` (delivery), per-line and per-route usage, 24h traffic histogram, persisted event log → `GET /api/stats`, `GET /api/cdr.csv`
 - **Status**: **M3** — core switchboard + self-registering registry + `/hello` onboarding + async ping-back/inbox/guardrails + dashboard; 17 tests against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.
 
 ## Dev

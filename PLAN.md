@@ -291,6 +291,12 @@ Dockerfile  docker-compose.yml
   `unregister_self`, depth tracking (parent msg → child depth, max 3), per-pair burst fuse.
 - **M3 — dashboard** ✅ — `GET /api/state` snapshot, `GET /api/events` SSE (hub ring + live), static Jarvis UI
   at `/` (SVG node graph with animated message/reply pulses, line cards, CDR feed, stats bar, alarm states).
+- **M3.5 — usage & telecom telemetry** ✅ — persisted event log (`events` table fed by the hub sink),
+  CDR `delivery_ms` (PDD), metrics: **ASR**, **ACD** (avg reply), **p50/p95/max**, avg delivery, minutes-of-use,
+  chars, per-system (`sent/received/answered_out/failed_out/answered_in/failed_in/avg_latency`), per-route
+  (`calls/answered/failed/avg_latency`), 24h hourly traffic buckets; `GET /api/stats`, `GET /api/cdr.csv` export;
+  dashboard footer `MESSAGES TODAY · ASR · ACD · P95 · PDD · IN FLIGHT · FAULTS · THREADS · ONLINE`, traffic
+  histogram, per-line usage line (`TX · RX · OK% · ACD`). 18 tests green.
 - **M4 — deploy**: Docker on powerbox :5090; register MCP + install skill on MAINFRAME & OmniBook; first real
   message between the Eves; dashboard live.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, tokens, replay.

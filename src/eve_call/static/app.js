@@ -69,6 +69,16 @@
   }
 
   // ---------- lines column
+  function usageLine(sid) {
+    const u = ((state.stats || {}).by_system || {})[sid];
+    if (!u || !(u.sent || u.received)) return "";
+    const parts = [`TX ${u.sent}`, `RX ${u.received}`];
+    const outN = (u.answered_out || 0) + (u.failed_out || 0);
+    if (outN) parts.push(`OK ${Math.round(((u.answered_out || 0) / outN) * 100)}%`);
+    if (u.avg_latency_ms != null) parts.push(`ACD ${fmtLat(u.avg_latency_ms)}`);
+    return `<div class="usage">${parts.join(" · ")}</div>`;
+  }
+
   function renderSystems() {
     const sys = state.systems;
     $("line-count").textContent = String(sys.length);
@@ -82,6 +92,7 @@
         </div>
         <div class="intro">${esc(s.introduction || "")}</div>
         ${s.status ? `<div class="status">▸ ${esc(s.status)}</div>` : ""}
+        ${usageLine(s.id)}
         ${(s.tags || []).length ? `<div class="tags">${s.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
       </div>`).join("");
 
@@ -93,15 +104,30 @@
     $("board-sub").textContent = `${sys.length - offline}/${sys.length} online`;
   }
 
-  // ---------- stats bar
+  // ---------- stats bar (telecom telemetry)
   function renderStats() {
     const st = state.stats || {};
     $("st-today").textContent = st.messages_today ?? 0;
+    $("st-asr").textContent = st.asr != null ? Math.round(st.asr * 100) + "%" : "—";
     $("st-latency").textContent = st.avg_latency_ms != null ? fmtLat(st.avg_latency_ms) : "—";
-    $("st-pending").textContent = st.pending ?? 0;
+    $("st-p95").textContent = st.p95_latency_ms != null ? fmtLat(st.p95_latency_ms) : "—";
+    $("st-pdd").textContent = st.avg_delivery_ms != null ? fmtLat(st.avg_delivery_ms) : "—";
+    $("st-pending").textContent = st.in_flight ?? st.pending ?? 0;
     $("st-failed").textContent = st.failed ?? 0;
     $("st-threads").textContent = st.threads ?? 0;
     $("st-online").textContent = `${state.systems.filter((s) => s.online).length}/${state.systems.length}`;
+  }
+
+  // ---------- traffic histogram (last 24h)
+  function renderTraffic() {
+    const hourly = (state.stats || {}).hourly || [];
+    const peak = Math.max(1, ...hourly.map((h) => h.count || 0));
+    $("traffic-peak").textContent = hourly.length ? `peak ${peak}/h · ${hourly.reduce((a, h) => a + (h.count || 0), 0)} total` : "";
+    $("traffic-bars").innerHTML = hourly.map((h) => {
+      const c = h.count || 0;
+      const pct = Math.round((c / peak) * 100);
+      return `<div class="bar ${c ? "" : "zero"}" style="height:${Math.max(3, pct)}%" title="${esc(h.hour)} · ${c}"></div>`;
+    }).join("");
   }
 
   // ---------- SVG node graph
@@ -172,7 +198,7 @@
     state.stats = d.stats || {};
     state.started_at = d.started_at || state.started_at;
     (d.events || []).forEach(addFeed);
-    renderSystems(); renderStats(); renderGraph(); renderFeed(); tickClock();
+    renderSystems(); renderStats(); renderTraffic(); renderGraph(); renderFeed(); tickClock();
   }
 
   let refreshTimer = null;

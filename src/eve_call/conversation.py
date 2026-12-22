@@ -100,6 +100,7 @@ class Conversation:
         target = self.registry.get(to_sys)
         if not target:
             raise EveCallError("unknown_system", f"no Eve registered for '{to_sys}'")
+        t0 = time.monotonic()
         msg_id = _new_msg_id()
         now = utcnow()
         self.store.insert_message({
@@ -145,6 +146,7 @@ class Conversation:
         now2 = utcnow()
         self.store.update_message(
             msg_id, state="delivered", delivered_at=now2, opencode_session_id=sid,
+            delivery_ms=int((time.monotonic() - t0) * 1000),
         )
         self.store.touch_thread(thread["id"], now2)
         self.hub.publish("message.delivered", message_id=msg_id, from_sys=from_sys, to_sys=to_sys, session_id=sid)

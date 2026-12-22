@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
+import io
 import json
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -151,7 +154,7 @@ def build_state(core: Core, started_at: str) -> dict:
         })
     return {
         "service": "eve-call", "version": VERSION, "now": utcnow(), "started_at": started_at,
-        "systems": systems, "recent": recent, "events": core.hub.recent(120),
+        "systems": systems, "recent": recent, "events": core.store.list_events(120),
         "stats": core.store.stats(),
     }
 
@@ -160,7 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = Store(settings.db_path)
     _seed_store(store, settings)
-    hub = Hub()
+    hub = Hub(sink=store.insert_event)
     registry = Registry(
         store, hub, presence_interval=settings.presence_interval, http_timeout=settings.http_timeout,
     )
@@ -200,6 +203,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/state")
     async def api_state():
         return build_state(core, started_at)
+
+    @app.get("/api/stats")
+    async def api_stats():
+        try:
+            uptime_s = int((datetime.now(timezone.utc) - datetime.fromisoformat(started_at)).total_seconds())
+        except Exception:
+            uptime_s = None
+        return {
+            "ok": True, "service": "mother-sphere", "generated_at": utcnow(),
+            "uptime_s": uptime_s, "stats": core.store.stats(),
+        }
+
+    @app.get("/api/cdr.csv")
+    async def api_cdr_csv():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["message_id", "created_at", "from", "to", "delivery", "state", "depth",
+                    "delivered_at", "answered_at", "delivery_ms", "latency_ms", "async_reply",
+                    "notified", "chars", "reply_chars", "error_code"])
+        for m in core.store.list_recent_messages(5000):
+            w.writerow([
+                m["id"], m["created_at"], m["from_sys"], m["to_sys"], m.get("delivery") or "",
+                m["state"], m.get("depth") or 0, m.get("delivered_at") or "", m.get("answered_at") or "",
+                m["delivery_ms"] if m.get("delivery_ms") is not None else "",
+                m["latency_ms"] if m.get("latency_ms") is not None else "",
+                int(bool(m.get("async_reply"))), int(bool(m.get("notified"))),
+                len(m.get("text") or ""), len(m.get("reply_text") or ""), m.get("error_code") or "",
+            ])
+        return Response(
+            buf.getvalue(), media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=mother-sphere-cdr.csv"},
+        )
 
     @app.get("/api/events")
     async def api_events(request: Request):

@@ -34,6 +34,10 @@
           <svg id="graph" viewBox="0 0 860 520" preserveAspectRatio="xMidYMid meet" aria-label="Mother Sphere link graph"></svg>
           <div id="board-hint" class="board-hint">no lines yet — onboard an Eve at <code>/hello</code></div>
         </div>
+        <div class="traffic">
+          <div class="traffic-head"><span>TRAFFIC · LAST 24H</span><span id="traffic-peak" class="panel-sub"></span></div>
+          <div id="traffic-bars" class="traffic-bars"></div>
+        </div>
       </section>
 
       <aside class="panel cdr-panel">
@@ -44,7 +48,10 @@
 
     <footer class="statsbar">
       <div class="stat"><span class="stat-k">MESSAGES TODAY</span><span class="stat-v" id="st-today">0</span></div>
-      <div class="stat"><span class="stat-k">AVG REPLY</span><span class="stat-v" id="st-latency">—</span></div>
+      <div class="stat"><span class="stat-k">ASR</span><span class="stat-v" id="st-asr">—</span></div>
+      <div class="stat"><span class="stat-k">ACD · AVG REPLY</span><span class="stat-v" id="st-latency">—</span></div>
+      <div class="stat"><span class="stat-k">P95</span><span class="stat-v" id="st-p95">—</span></div>
+      <div class="stat"><span class="stat-k">PDD · DELIVERY</span><span class="stat-v" id="st-pdd">—</span></div>
       <div class="stat"><span class="stat-k">IN FLIGHT</span><span class="stat-v" id="st-pending">0</span></div>
       <div class="stat"><span class="stat-k">FAULTS</span><span class="stat-v" id="st-failed">0</span></div>
       <div class="stat"><span class="stat-k">THREADS</span><span class="stat-v" id="st-threads">0</span></div>
