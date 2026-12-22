@@ -365,6 +365,13 @@ Dockerfile  docker-compose.yml
   optional MCP/models), so the human only hands over the URL. Generic `/hello` links the tailored
   pages and switches to `--install`. Tests: 31 (adds config-file-mode subprocess E2E, service-plan
   + dry-run unit test across linux/darwin/windows, bridge onboarding page test).
+- **M5.2 — dashboard de-cramp (scales to 4+ lines / 7+ routes)** ✅ — routes strip turned into a
+  compact aligned table (sorted by calls, one line each: calls · answered · failed · avg reply, 0
+  failures greyed, max-height fits 7–8 routes then scrolls) instead of stacked full-width cards;
+  lines column 300→332 px (right 360→340), card padding/gaps roomier; lines footer → model chips
+  (name + replies, full tokens/spend in tooltip, 116→90 px); graph labels scale down at 5+ nodes.
+  At 1296×886: graph 357 px (was squeezed), 7 routes fit in 211 px without clipping, cards 598 px
+  viewport. Verified 1440 / 1296 / 1000 / 700: no horizontal overflow.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
