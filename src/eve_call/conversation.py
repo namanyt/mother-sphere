@@ -170,6 +170,7 @@ class Conversation:
         usage = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0}
         saw_usage = False
         model: str | None = None
+        idle_seen = False
         for m in reversed(newer):  # chronological
             t = m.get("type")
             if t == "assistant":
@@ -201,9 +202,14 @@ class Conversation:
                 if isinstance(md, dict) and md.get("id"):
                     model = f"{md.get('providerID') or '?'}/{md['id']}"
             elif t == "idle":
+                idle_seen = True
                 outcome = m.get("outcome")
-                if outcome not in (None, "ok", "success", "idle"):
+                if outcome not in (None, "ok", "success", "succeeded", "idle"):
                     error = f"turn ended with outcome '{outcome}'"
+        # Only trust the text once the turn actually ended: mid-turn the assistant message is
+        # still streaming and we would return a partial prefix (this cut long replies short).
+        if not idle_seen:
+            return {"kind": "none"}
         if texts:
             return {
                 "kind": "reply", "text": "\n\n".join(texts),
