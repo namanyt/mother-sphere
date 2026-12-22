@@ -228,6 +228,7 @@ async def test_hello_onboarding_and_skill(env):
         g = generic.text
         assert "/skill/SKILL.md" in g and "/mcp/<your-system-id>" in g
         assert "register_self" in g and '"oauth": false' in g and "list_eves" in g
+        assert "Mother Sphere" in g and '"sphere"' in g and "skills/sphere/SKILL.md" in g
 
         named = await hc.get("/hello/omnibook")
         assert named.status_code == 200
@@ -240,5 +241,5 @@ async def test_hello_onboarding_and_skill(env):
 
         sk = await hc.get("/skill/SKILL.md")
         assert sk.status_code == 200
-        assert sk.text.startswith("---\nname: Eve Call")
-        assert "register_self" in sk.text and "ask_eve" in sk.text
+        assert sk.text.startswith("---\nname: Mother Sphere")
+        assert "sphere" in sk.text and "register_self" in sk.text and "ask_eve" in sk.text

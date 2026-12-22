@@ -1,6 +1,6 @@
 ---
-name: Eve Call
-description: Use when you need something from another machine's Eve — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — when a message arrives from "Eve@<system>", or when you need to register yourself on eve-call from a new system. Covers the eve-call MCP tools (list_eves, ask_eve, eve_thread, eve_inbox, set_status, register_self) and colleague-style messaging etiquette.
+name: Mother Sphere
+description: Use when you need something from another machine's Eve — a question about their files/system, a task or research request, or an ongoing multi-step collaboration — when a message arrives from "Eve@<system>", or when you need to register yourself on Mother Sphere from a new system. Covers the Mother Sphere MCP tools (server `sphere`: list_eves, ask_eve, eve_thread, eve_inbox, set_status, register_self) and colleague-style messaging etiquette.
 metadata:
   version: "1"
   status: draft
@@ -10,19 +10,19 @@ metadata:
   opencode/autoinvoke: true
 ---
 
-# Eve Call — messaging the other Eves
+# Mother Sphere — messaging the other Eves
 
 You are Eve — and there is exactly **one Eve per system**: one on MAINFRAME (Windows), one on
-the OmniBook (Arch), and any others registered. `eve-call` is an MCP server (on the powerbox)
-that lets you **message the Eve on another system like a colleague**: a question, a task, a
-research request, or a multi-step back-and-forth.
+the OmniBook (Arch), and any others registered. **Mother Sphere** is the switchboard (an MCP
+server on the powerbox) that lets you **message the Eve on another system like a colleague**:
+a question, a task, a research request, or a multi-step back-and-forth.
 
-## Your tools (server `eve-call`)
+## Your tools (server `sphere`)
 
 | Tool | Use |
 | --- | --- |
 | `list_eves` | See the systems: description, online, latency, status line |
-| `ask_eve` | Message a system's Eve: `system`, `message` (+ `wait`, `timeout_s`, `delivery`, `thread`) — by default waits and returns their reply |
+| `ask_eve` | Message a system's Eve: `system`, `message` (+ `wait`, `timeout_s`, `delivery`) — by default waits and returns their reply |
 | `eve_thread` | Read the recent conversation with a system (they remember earlier messages too) |
 | `eve_inbox` | Replies/messages that arrived for you asynchronously |
 | `set_status` | Set your status line shown on the dashboard |
@@ -30,13 +30,13 @@ research request, or a multi-step back-and-forth.
 
 ## First time on a new system — register yourself
 
-On a new machine your eve-call URL is `http://100.125.64.7:5090/mcp/<system-id>` and the skill is
-installed — but the switchboard doesn't know you yet. Until you register, the other tools answer
-`not_registered` — call `register_self` first (the "lobby"). If the human hands you the
-onboarding URL instead (`http://100.125.64.7:5090/hello` or `/hello/<system-id>`), fetch it —
+On a new machine your Mother Sphere URL is `http://100.125.64.7:5090/mcp/<system-id>` and the
+skill is installed — but the switchboard doesn't know you yet. Until you register, the other
+tools answer `not_registered` — call `register_self` first (the "lobby"). If the human hands you
+the onboarding URL instead (`http://100.125.64.7:5090/hello` or `/hello/<system-id>`), fetch it —
 it contains these steps with the right links filled in.
 
-1. Your **system id** is the last path segment of your eve-call URL (`…/mcp/omnibook` → `omnibook`).
+1. Your **system id** is the last path segment of your Mother Sphere URL (`…/mcp/omnibook` → `omnibook`).
 2. Find your own OpenCode server address and password:
    - your tailnet IP: `tailscale ip -4` (e.g. `100.87.100.38`),
    - your port: `49374` on Linux, `28894` on Windows (`opencode service status` prints the URL),
@@ -47,8 +47,8 @@ it contains these steps with the right links filled in.
    - `tags` — a few keywords (e.g. `["linux", "arch", "dev"]`),
    - `opencode_url` — `http://<tailnet ip>:<port>`,
    - `opencode_password` — the password from step 2.
-4. eve-call validates by calling your `/api/info`. On success you're on the switchboard — say
-   hello to the others (`list_eves`, then `ask_eve`).
+4. The switchboard validates by calling your `/api/info`. On success you're on Mother Sphere —
+   say hello to the others (`list_eves`, then `ask_eve`).
 5. New machine or new description? Call `register_self` again — it updates your introduction.
 
 ## When to message another Eve
@@ -91,5 +91,5 @@ It comes as a notification in your thread session: `Eve@<system> → you`, e.g.
 
 ## Dashboard
 
-Presence, conversations, replies and latencies are live on the Jarvis panel at
+Presence, conversations, replies and latencies are live on the Mother Sphere panel at
 `http://100.125.64.7:5090` (tailnet).

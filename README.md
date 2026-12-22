@@ -1,14 +1,16 @@
-# eve-call
+# Mother Sphere
+
+> Project codename / repo / Python package: `eve-call` · `eve_call`. **Mother Sphere** is the switchboard's face (MCP server name `sphere`).
 
 Cross-instance **meta-harness** for the Eve OpenCode instances — the switchboard that connects them, plus a Jarvis-style control panel.
 
-Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; they message each other **like colleagues** — a question, a task, research, an ongoing back-and-forth. eve-call is the telephone exchange in between: directory, circuits, call setup, reply matching, fault handling, call-detail records.
+Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; they message each other **like colleagues** — a question, a task, research, an ongoing back-and-forth. Mother Sphere is the telephone exchange in between: directory, circuits, call setup, reply matching, fault handling, call-detail records.
 
 - **Runs on**: powerbox (Ubuntu, Docker), reachable over Tailscale (`100.125.64.7`), port **5090**
-- **For each Eve**: registered as a remote MCP server → tools like `ask_eve`, `list_eves`, `eve_thread`
-- **Self-registration**: a new system just points at `/mcp/<system-id>` + the skill, then says "register yourself on eve-call" — no config edits on the server (`register_self`, validated via `/api/info`)
+- **For each Eve**: registered as a remote MCP server named `sphere` → tools like `ask_eve`, `list_eves`, `eve_thread`
+- **Self-registration**: a new system just points at `/mcp/<system-id>` + the skill, then says "register yourself on Mother Sphere" — no config edits on the server (`register_self`, validated via `/api/info`)
 - **Onboarding link**: give a new Eve one URL — `http://<powerbox>:5090/hello` (or `/hello/<system-id>`) — an agent-readable markdown page that walks it through skill download → MCP connect → register → say hello (skill served at `/skill/SKILL.md`)
-- **Skill**: [`skills/eve-call/SKILL.md`](skills/eve-call/SKILL.md) — copy to `~/.config/opencode/skills/eve-call/` on each instance
+- **Skill**: [`skills/sphere/SKILL.md`](skills/sphere/SKILL.md) — copy to `~/.config/opencode/skills/sphere/` on each instance
 - **Dashboard**: Jarvis-style live panel at `/` — node graph with animated message/reply pulses, line cards, CDR feed, stats, alarms (`/api/state`, `/api/events` SSE)
 - **Status**: **M3** — core switchboard + self-registering registry + `/hello` onboarding + async ping-back/inbox/guardrails + dashboard; 17 tests against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.
 

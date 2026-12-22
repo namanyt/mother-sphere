@@ -18,7 +18,7 @@ def _gate(core: "Core", system_id: str) -> dict:
     if not s:
         raise EveCallError(
             "not_registered",
-            f"system '{system_id}' is not registered on eve-call yet — call "
+            f"system '{system_id}' is not registered on Mother Sphere yet — call "
             f"register_self(introduction=..., opencode_url=..., opencode_password=...) first.",
         )
     return s
@@ -47,9 +47,9 @@ def _caller_session(ctx: "Context | None") -> str | None:
 
 def build_system_server(system_id: str, core: "Core") -> MCPServer:
     server = MCPServer(
-        name=f"eve-call-{system_id}",
+        name=f"sphere-{system_id}",
         instructions=(
-            f"You are connected to eve-call as the line for system '{system_id}'. "
+            f"You are connected to Mother Sphere as the line for system '{system_id}'. "
             "If you are not registered yet, call register_self first (introduce yourself). "
             "After that: list_eves shows the other Eves, ask_eve messages one of them like a "
             "colleague (it waits for their reply), eve_thread shows your conversation history, "
@@ -59,7 +59,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
 
     @server.tool(
         description=(
-            "Register (or update) the Eve on this system on the eve-call switchboard. "
+            "Register (or update) the Eve on this system on the Mother Sphere switchboard. "
             "Give an introduction (who you are, what you're good for, what lives on your machine), "
             "your own OpenCode server URL as reachable from the powerbox (http://<tailscale ip>:<port>) "
             "and your OpenCode service password. Validated by calling your /api/info; nothing is saved "
@@ -86,7 +86,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
 
     @server.tool(
         description=(
-            "Directory of the other Eves on the eve-call switchboard: system id, introduction card, "
+            "Directory of the other Eves on the Mother Sphere switchboard: system id, introduction card, "
             "tags, status line, online status, latency."
         )
     )
@@ -155,7 +155,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
         except EveCallError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
-    @server.tool(description="Set your status line shown on the eve-call dashboard and to the other Eves.")
+    @server.tool(description="Set your status line shown on the Mother Sphere dashboard and to the other Eves.")
     async def set_status(text: str) -> str:
         try:
             _gate(core, system_id)
@@ -165,7 +165,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             return json.dumps(error_payload(e), ensure_ascii=False)
 
     @server.tool(
-        description="Remove this system's Eve from the eve-call switchboard (deregister). You can register_self again later."
+        description="Remove this system's Eve from the Mother Sphere switchboard (deregister). You can register_self again later."
     )
     async def unregister_self() -> str:
         try:

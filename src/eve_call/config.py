@@ -17,7 +17,7 @@ class Settings:
     default_timeout_s: int = 600
     max_timeout_s: int = 3600
     http_timeout: float = 10.0
-    skill_path: str = "skills/eve-call/SKILL.md"
+    skill_path: str = "skills/sphere/SKILL.md"
     max_depth: int = 3
     burst_window_s: float = 120.0
     burst_limit: int = 20

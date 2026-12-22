@@ -1,4 +1,6 @@
-# eve-call — plan
+# Mother Sphere — plan
+
+> Brand: **MOTHER SPHERE** — UI title `MOTHER SPHERE — LINK CONTROL`, MCP server name `sphere`. `eve-call` / `eve_call` stay as the project codename, repo and Python package.
 
 > Cross-instance meta-harness for Eve's OpenCode instances — MCP service on **powerbox** + live Jarvis-style control panel.
 > State: **M3 done** — switchboard core + registry + `/hello` + async notify/inbox/guardrails + Jarvis dashboard · 17 tests green · port **5090** · repo `D:\Dev\eve-call`
@@ -10,7 +12,7 @@ A service on the powerbox that links the Eves' OpenCode instances as a **meta-ha
 - Every connected system runs one Eve (full autonomous harness: sessions, agents, skills, tools, MCP, files).
 - **Eves talk like colleagues** — you message the Eve on another system the way a human asks another human: a
   question, a request/task, research, or an ongoing multi-step back-and-forth.
-- **eve-call is the switchboard** between them: directory, circuits, call setup, reply matching, fault
+- **Mother Sphere is the switchboard** between them: directory, circuits, call setup, reply matching, fault
   handling, call-detail records — and a live Jarvis-style board showing it all.
 
 **Rule — one Eve per system.** Each machine runs exactly one Eve (one OpenCode service). Registry entries are
@@ -60,9 +62,9 @@ The powerbox config is **not** edited to add an Eve. The registry (SQLite `syste
 truth; `config/eves.json` is only an optional first-boot seed.
 
 **Onboarding a new machine — all on that machine's side:**
-1. In its `opencode.jsonc`: add `eve-call` as remote MCP with URL `http://100.125.64.7:5090/mcp/<system-id>`
+1. In its `opencode.jsonc`: add `sphere` as remote MCP with URL `http://100.125.64.7:5090/mcp/<system-id>`
    (its line id, e.g. `/mcp/omnibook`) and install the skill.
-2. Tell its Eve: **"register yourself on eve-call"**.
+2. Tell its Eve: **"register yourself on Mother Sphere"**.
 3. Eve calls `register_self(...)` — the only tool that works on an unregistered line (the "lobby";
    the other tools answer `not_registered` until then):
 
@@ -164,9 +166,9 @@ Caller identity = endpoint (`/mcp/<system>`).
 | `unregister_self` | — | remove your system from the switchboard |
 | `broadcast` *(later)* | `message` | one message to every other system |
 
-## 6. The skill — `skills/eve-call/SKILL.md`
+## 6. The skill — `skills/sphere/SKILL.md`
 
-Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-call/SKILL.md`):
+Portable instructions installed on every Eve (`~/.config/opencode/skills/sphere/SKILL.md`):
 
 - **What the network is**: one Eve per system; other systems' Eves are colleagues you can message.
 - **Registration**: on a new system you register yourself from the lobby (`register_self`) with an
@@ -219,7 +221,7 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 
 ## 9. Dashboard ("Jarvis")
 
-- Header `EVE · CALL — LINK CONTROL`, clock, uptime, `ALL LINKS NOMINAL`.
+- Header `MOTHER SPHERE — LINK CONTROL`, clock, uptime, `ALL LINKS NOMINAL`.
 - Center: node graph — orb per system, wire arcs; a message makes a pulse travel caller → target, reply pulse
   back. Faults flash the arc red.
 - Left: system cards (LED, name, latency, status line, description).
@@ -237,7 +239,7 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 {
   "mcp": {
     "servers": {
-      "eve-call": {
+      "sphere": {
         "type": "remote",
         "url": "http://100.125.64.7:5090/mcp/mainframe",   // "…/mcp/omnibook" on the OmniBook
         "oauth": false
@@ -247,11 +249,11 @@ Portable instructions installed on every Eve (`~/.config/opencode/skills/eve-cal
 }
 ```
 
-Skill install: copy `skills/eve-call/` → `~/.config/opencode/skills/eve-call/`.
+Skill install: copy `skills/sphere/` → `~/.config/opencode/skills/sphere/`.
 
 **Onboarding link — `/hello`:** `GET /hello` (or `/hello/<system-id>`) is an agent-readable markdown
 page. Hand a new Eve that URL and it walks itself through: download `GET /skill/SKILL.md` → save to
-`~/.config/opencode/skills/eve-call/SKILL.md` → add the `eve-call` MCP server (`/mcp/<id>`,
+`~/.config/opencode/skills/sphere/SKILL.md` → add the `sphere` MCP server (`/mcp/<id>`,
 `oauth: false`) → `register_self` → `list_eves` + say hello. The page fills in its own base URL and
 shows who is already on the switchboard.
 
@@ -264,7 +266,7 @@ the new machine, then tell its Eve **"register yourself on eve-call"** — it ca
 ```
 PLAN.md  README.md  .gitignore
 config/eves.example.json
-skills/eve-call/SKILL.md
+skills/sphere/SKILL.md
 src/eve_call/{config,registry,opencode_client,store,hub,mcp_servers,dashboard,main}.py
 src/eve_call/static/{index.html,app.js,style.css}
 tests/{mock_opencode.py,test_smoke.py}

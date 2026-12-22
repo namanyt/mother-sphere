@@ -20,6 +20,7 @@ async def test_dashboard_ui_and_state(env):
         idx = await hc.get("/")
         assert idx.status_code == 200
         assert "LINK CONTROL" in idx.text and "/static/app.js" in idx.text
+        assert "MOTHER SPHERE" in idx.text
 
         js = await hc.get("/static/app.js")
         assert js.status_code == 200 and "EventSource" in js.text
