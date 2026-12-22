@@ -1,0 +1,12 @@
+services:
+  mother-sphere:
+    build: .
+    container_name: mother-sphere
+    restart: unless-stopped
+    ports:
+      - "5090:5090"
+    environment:
+      EVE_CALL_DB: /data/eve-call.db
+      EVE_CALL_SKILL_PATH: /app/skills/sphere/SKILL.md
+    volumes:
+      - ./data:/data

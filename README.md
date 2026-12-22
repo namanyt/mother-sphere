@@ -15,6 +15,14 @@ Every connected Eve (MAINFRAME, OmniBook, …) is a full autonomous harness; the
 - **Telemetry**: usage logging + telecom stats — `ASR`, `ACD`, `p95`, `PDD` (delivery), tokens & cost (per CDR row, per line, `by_model`), Go **plan usage** meters (`/api/experimental/usage/limits` → `go.rolling/weekly/monthly`), per-line and per-route usage, 24h traffic histogram, persisted event log → `GET /api/stats`, `GET /api/cdr.csv`
 - **Status**: **M3** — core switchboard + self-registering registry + `/hello` onboarding + async ping-back/inbox/guardrails + dashboard; 17 tests against mock OpenCode peers. See [PLAN.md](PLAN.md) for architecture, fault handling and milestones.
 
+## Deploy (powerbox)
+
+```bash
+# from the repo (or scp the tree to ~/mother-sphere on powerbox)
+cd ~/mother-sphere && docker compose up -d --build
+# live at http://100.125.64.7:5090  (dashboard /, MCP /mcp/<system-id>, onboarding /hello/<system-id>)
+```
+
 ## Dev
 
 ```bash

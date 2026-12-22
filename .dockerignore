@@ -1,0 +1,12 @@
+.venv
+.git
+.gitignore
+data
+tests
+demo
+dist
+build
+__pycache__
+*.pyc
+*.db
+.env
