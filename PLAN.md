@@ -452,6 +452,17 @@ Dockerfile  docker-compose.yml
   was already site-rendered. `@supports not selector(::-webkit-scrollbar)` fallback gives Firefox
   thin themed scrollbars. Verified live: 0 `[title]` elements, 97 `data-tip`, all 11 loaded
   resources same-origin (no CDN/fonts/external anything).
+- **M5.11 — detail modals (no more truncated content)** ✅ — new `GET /api/message/{id}` returns the
+  full CDR row (untruncated text/reply + timings, tokens, model, error); the dashboard snapshot
+  stays trimmed for speed. Site-owned detail modal (`#detail`, z-index below the model picker so
+  the picker opens on top): **activity row click** → full message (sent text, full reply, CDR
+  fields grid, state/delivery/depth/model chips); **line card ⓘ** → intro, status, all-time
+  traffic/tokens, model button, Go plan windows with reset times, registry, tags, clickable recent
+  messages; **model chip** → replies, share, tokens in/out/avg, spend, recent replies on that
+  model; **KPI tile / lifetime fact** → full Statistics modal (calls, latency percentiles,
+  token breakdown, Routes/Lines/Models tables, 24 h traffic). Message rows inside modals navigate
+  to the message modal; Esc/backdrop/✕ close. Test: `test_message_detail_endpoint` (full 450/900
+  chars survive vs 300-char snapshot; 404 unknown). Total 34 tests.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, replay; bridge
   durability (persisted queues/outcomes across switchboard restarts), Antigravity native resume.
 
