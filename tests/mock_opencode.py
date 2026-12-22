@@ -37,6 +37,17 @@ class MockState:
         self.received: list[dict] = []
         self.fail_next: list[tuple[int, str]] = []
         self.info_calls: int = 0
+        self.token_usage = {"input": 120, "output": 30, "reasoning": 4, "cache": {"read": 10, "write": 0}}
+        self.cost_per_turn = 0.0015
+        self.usage_limits = {
+            "workspace": {"id": "ws_demo", "name": "Demo workspace", "usageURL": "https://opencode.ai/console/usage"},
+            "go": {
+                "rolling": {"percent": 12.0, "limited": False, "resetsAt": 1797930000000},
+                "weekly": {"percent": 34.5, "limited": False, "resetsAt": 1798000000000},
+                "monthly": {"percent": 41.2, "limited": False, "resetsAt": 1798700000000},
+            },
+            "budgets": [],
+        }
 
     def add_session(self, sid: str | None = None) -> dict:
         sid = sid or ("ses_" + uuid.uuid4().hex[:12])
@@ -57,6 +68,7 @@ async def _run_turn(state: MockState, s: dict) -> None:
             "id": "msg_" + uuid.uuid4().hex[:12], "type": "assistant",
             "content": [{"type": "text", "text": reply}], "finish": "stop",
             "agent": "build", "model": {"id": "mock", "providerID": "mock"},
+            "tokens": state.token_usage, "cost": state.cost_per_turn,
             "time": {"created": _now()},
         })
         s["messages"].append({
@@ -127,6 +139,10 @@ def create_mock_app(state: MockState) -> FastAPI:
         if turn is None or turn.done():
             s["_turn"] = asyncio.create_task(_run_turn(state, s))
         return {"data": {"id": msg_id}}
+
+    @app.get("/api/experimental/usage/limits")
+    async def usage_limits():
+        return {"location": {"directory": "."}, "data": state.usage_limits}
 
     @app.post("/api/experimental/session/{sid}/wait")
     async def wait(sid: str):

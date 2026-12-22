@@ -97,6 +97,21 @@ class OpenCodeClient:
                 return False
             raise
 
+    async def usage_limits(self) -> dict | None:
+        """GET /api/experimental/usage/limits → Go plan meters + console budgets (None when unavailable)."""
+        try:
+            r = await self._request("GET", "/api/experimental/usage/limits", retries=0, timeout=5.0)
+        except EveCallError as e:
+            if e.code in ("peer_http", "session_missing"):
+                return None
+            raise
+        try:
+            body = r.json()
+        except Exception:
+            return None
+        data = body.get("data")
+        return data if isinstance(data, dict) else None
+
     async def messages(self, session_id: str, *, limit: int = 50, order: str = "desc") -> list[dict]:
         """GET /api/session/{id}/message — list messages (newest first by default)."""
         r = await self._request(

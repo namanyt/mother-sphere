@@ -140,6 +140,7 @@ def build_state(core: Core, started_at: str) -> dict:
             "id": s["id"], "label": s["label"], "introduction": s["introduction"], "tags": s["tags"],
             "online": s["online"], "latency_ms": s["latency_ms"], "last_seen_at": s["last_seen_at"],
             "status": s.get("status") or "", "oc_version": s.get("oc_version"),
+            "plan": s.get("plan"), "plan_at": s.get("plan_at"),
             "registered_at": s["registered_at"],
         })
     recent = []
@@ -151,6 +152,8 @@ def build_state(core: Core, started_at: str) -> dict:
             "latency_ms": m.get("latency_ms"), "reply": (m.get("reply_text") or "")[:300],
             "error": m.get("error_code"), "delayed": bool(m.get("async_reply")),
             "depth": m.get("depth") or 0,
+            "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
+            "cost_usd": m.get("cost_usd"), "model": m.get("model"),
         })
     return {
         "service": "eve-call", "version": VERSION, "now": utcnow(), "started_at": started_at,
@@ -213,6 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "ok": True, "service": "mother-sphere", "generated_at": utcnow(),
             "uptime_s": uptime_s, "stats": core.store.stats(),
+            "plans": {s["id"]: s.get("plan") for s in core.store.list_systems()},
         }
 
     @app.get("/api/cdr.csv")
@@ -220,14 +224,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["message_id", "created_at", "from", "to", "delivery", "state", "depth",
-                    "delivered_at", "answered_at", "delivery_ms", "latency_ms", "async_reply",
-                    "notified", "chars", "reply_chars", "error_code"])
+                    "delivered_at", "answered_at", "delivery_ms", "latency_ms", "input_tokens",
+                    "output_tokens", "reasoning_tokens", "cache_read_tokens", "cache_write_tokens",
+                    "cost_usd", "model", "async_reply", "notified", "chars", "reply_chars", "error_code"])
         for m in core.store.list_recent_messages(5000):
             w.writerow([
                 m["id"], m["created_at"], m["from_sys"], m["to_sys"], m.get("delivery") or "",
                 m["state"], m.get("depth") or 0, m.get("delivered_at") or "", m.get("answered_at") or "",
                 m["delivery_ms"] if m.get("delivery_ms") is not None else "",
                 m["latency_ms"] if m.get("latency_ms") is not None else "",
+                m["input_tokens"] if m.get("input_tokens") is not None else "",
+                m["output_tokens"] if m.get("output_tokens") is not None else "",
+                m["reasoning_tokens"] if m.get("reasoning_tokens") is not None else "",
+                m["cache_read_tokens"] if m.get("cache_read_tokens") is not None else "",
+                m["cache_write_tokens"] if m.get("cache_write_tokens") is not None else "",
+                m["cost_usd"] if m.get("cost_usd") is not None else "",
+                m.get("model") or "",
                 int(bool(m.get("async_reply"))), int(bool(m.get("notified"))),
                 len(m.get("text") or ""), len(m.get("reply_text") or ""), m.get("error_code") or "",
             ])

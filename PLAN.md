@@ -297,6 +297,12 @@ Dockerfile  docker-compose.yml
   (`calls/answered/failed/avg_latency`), 24h hourly traffic buckets; `GET /api/stats`, `GET /api/cdr.csv` export;
   dashboard footer `MESSAGES TODAY · ASR · ACD · P95 · PDD · IN FLIGHT · FAULTS · THREADS · ONLINE`, traffic
   histogram, per-line usage line (`TX · RX · OK% · ACD`). 18 tests green.
+- **M3.6 — token & plan usage** ✅ — assistant `tokens` (input/output/reasoning/cache r/w) + `cost` + `model`
+  recorded per CDR row; stats add `total_tokens` / breakdown / `total_cost_usd`, `by_system` tokens+cost
+  (attributed to the answering side), `by_model`; Go plan meters from `GET /api/experimental/usage/limits`
+  fetched on register + presence (`systems.plan`, `plan_at`) → `/api/state`, `/api/stats.plans`; CDR CSV gains
+  token/cost/model columns; dashboard footer `TOKENS` + `SPEND`, line usage `TOK … · $…` and
+  `GO · roll · wk · mo` meters (red if limited). 19 tests green.
 - **M4 — deploy**: Docker on powerbox :5090; register MCP + install skill on MAINFRAME & OmniBook; first real
   message between the Eves; dashboard live.
 - **Backlog**: named threads, attachments, broadcast, MCP-served skill extension, tokens, replay.

@@ -11,6 +11,17 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
   const fmtLat = (ms) => ms == null ? "—" : (ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms + " ms");
+  const fmtTokens = (n) => {
+    n = Number(n || 0);
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+    return String(n);
+  };
+  const fmtCost = (c) => {
+    c = Number(c || 0);
+    if (!c) return "$0";
+    return "$" + (c < 0.01 ? c.toFixed(4) : c.toFixed(2));
+  };
 
   // ---------- clock / uptime
   function tickClock() {
@@ -76,7 +87,18 @@
     const outN = (u.answered_out || 0) + (u.failed_out || 0);
     if (outN) parts.push(`OK ${Math.round(((u.answered_out || 0) / outN) * 100)}%`);
     if (u.avg_latency_ms != null) parts.push(`ACD ${fmtLat(u.avg_latency_ms)}`);
+    if ((u.tokens_in || 0) + (u.tokens_out || 0)) parts.push(`TOK ${fmtTokens((u.tokens_in || 0) + (u.tokens_out || 0))}`);
+    if (u.cost_usd) parts.push(fmtCost(u.cost_usd));
     return `<div class="usage">${parts.join(" · ")}</div>`;
+  }
+
+  function planLine(plan) {
+    const g = plan && plan.go;
+    if (!g) return "";
+    const pct = (m) => (m && m.percent != null) ? Math.round(m.percent) + "%" : "—";
+    const limited = [g.rolling, g.weekly, g.monthly].some((m) => m && m.limited);
+    const parts = ["GO", `roll ${pct(g.rolling)}`, `wk ${pct(g.weekly)}`, `mo ${pct(g.monthly)}`];
+    return `<div class="plan${limited ? " limited" : ""}">${parts.join(" · ")}${limited ? " · LIMITED" : ""}</div>`;
   }
 
   function renderSystems() {
@@ -93,6 +115,7 @@
         <div class="intro">${esc(s.introduction || "")}</div>
         ${s.status ? `<div class="status">▸ ${esc(s.status)}</div>` : ""}
         ${usageLine(s.id)}
+        ${planLine(s.plan)}
         ${(s.tags || []).length ? `<div class="tags">${s.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
       </div>`).join("");
 
@@ -112,6 +135,8 @@
     $("st-latency").textContent = st.avg_latency_ms != null ? fmtLat(st.avg_latency_ms) : "—";
     $("st-p95").textContent = st.p95_latency_ms != null ? fmtLat(st.p95_latency_ms) : "—";
     $("st-pdd").textContent = st.avg_delivery_ms != null ? fmtLat(st.avg_delivery_ms) : "—";
+    $("st-tokens").textContent = fmtTokens(st.total_tokens ?? 0);
+    $("st-cost").textContent = fmtCost(st.total_cost_usd);
     $("st-pending").textContent = st.in_flight ?? st.pending ?? 0;
     $("st-failed").textContent = st.failed ?? 0;
     $("st-threads").textContent = st.threads ?? 0;

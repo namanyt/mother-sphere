@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 
@@ -78,17 +79,24 @@ class Registry:
             t0 = time.perf_counter()
             info = await probe.info()
             latency = int((time.perf_counter() - t0) * 1000)
+            try:
+                plan = await probe.usage_limits()
+            except EveCallError:
+                plan = None
         finally:
             await probe.aclose()
 
         now = utcnow()
         version = str(info.get("version") or "")
+        plan_json = json.dumps(plan, ensure_ascii=False) if plan is not None else None
+        plan_at = now if plan is not None else None
         existing = self.store.get_system(sid)
         if existing:
             self.store.update_system(
                 sid, label=label, introduction=introduction.strip(), tags=clean_tags,
                 opencode_url=url, opencode_password=opencode_password, updated_at=now,
                 online=1, latency_ms=latency, last_seen_at=now, oc_version=version,
+                plan_json=plan_json, plan_at=plan_at,
             )
             event = "registry.updated"
         else:
@@ -98,6 +106,8 @@ class Registry:
                 "latency_ms": latency, "last_seen_at": now, "oc_version": version,
                 "registered_at": now, "updated_at": now,
             })
+            if plan_json is not None:
+                self.store.update_system(sid, plan_json=plan_json, plan_at=plan_at)
             event = "registry.registered"
         self.hub.publish(event, system=sid, label=label, online=True, latency_ms=latency)
         return self.store.get_system(sid)  # type: ignore[return-value]
@@ -123,20 +133,29 @@ class Registry:
             ok = False
             latency = None
             version = None
+            plan = None
             t0 = time.perf_counter()
             try:
                 info = await client.info(timeout=min(5.0, self.http_timeout))
                 ok = True
                 latency = int((time.perf_counter() - t0) * 1000)
                 version = str(info.get("version") or "")
+                try:
+                    plan = await client.usage_limits()
+                except EveCallError:
+                    plan = None
             except EveCallError:
                 pass
             changed = bool(s.get("online")) != ok
-            self.store.update_system(
-                s["id"], online=ok, latency_ms=latency if ok else s.get("latency_ms"),
+            upd: dict = dict(
+                online=ok, latency_ms=latency if ok else s.get("latency_ms"),
                 last_seen_at=utcnow() if ok else s.get("last_seen_at"),
                 oc_version=version or s.get("oc_version"),
             )
+            if plan is not None:
+                upd["plan_json"] = json.dumps(plan, ensure_ascii=False)
+                upd["plan_at"] = utcnow()
+            self.store.update_system(s["id"], **upd)
             if changed:
                 self.hub.publish("presence", system=s["id"], online=ok, latency_ms=latency)
 

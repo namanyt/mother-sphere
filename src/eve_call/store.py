@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS systems (
   last_seen_at TEXT,
   oc_version TEXT,
   status TEXT NOT NULL DEFAULT '',
+  plan_json TEXT,
+  plan_at TEXT,
   registered_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -52,6 +54,13 @@ CREATE TABLE IF NOT EXISTS messages (
   answered_at TEXT,
   latency_ms INTEGER,
   delivery_ms INTEGER,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  reasoning_tokens INTEGER,
+  cache_read_tokens INTEGER,
+  cache_write_tokens INTEGER,
+  cost_usd REAL,
+  model TEXT,
   reply_text TEXT,
   error_code TEXT,
   error_text TEXT
@@ -68,12 +77,14 @@ CREATE TABLE IF NOT EXISTS events (
 _SYSTEM_FIELDS = {
     "label", "introduction", "tags", "opencode_url", "opencode_password",
     "online", "latency_ms", "last_seen_at", "oc_version", "status",
-    "registered_at", "updated_at",
+    "plan_json", "plan_at", "registered_at", "updated_at",
 }
 _MESSAGE_FIELDS = {
     "state", "opencode_session_id", "delivered_at", "answered_at",
     "latency_ms", "delivery_ms", "reply_text", "error_code", "error_text",
     "depth", "caller_session", "async_reply", "notified",
+    "input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens",
+    "cache_write_tokens", "cost_usd", "model",
 }
 
 
@@ -99,6 +110,14 @@ class Store:
             self._ensure_column("messages", "async_reply", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column("messages", "notified", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column("messages", "delivery_ms", "INTEGER")
+            for col, decl in (
+                ("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("reasoning_tokens", "INTEGER"),
+                ("cache_read_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
+                ("cost_usd", "REAL"), ("model", "TEXT"),
+            ):
+                self._ensure_column("messages", col, decl)
+            self._ensure_column("systems", "plan_json", "TEXT")
+            self._ensure_column("systems", "plan_at", "TEXT")
             self._conn.commit()
 
     def _ensure_column(self, table: str, col: str, decl: str) -> None:
@@ -123,6 +142,11 @@ class Store:
         d["online"] = bool(d.get("online"))
         if d.get("status") is None:
             d["status"] = ""
+        try:
+            d["plan"] = json.loads(d["plan_json"]) if d.get("plan_json") else None
+        except Exception:
+            d["plan"] = None
+        d.pop("plan_json", None)
         return d
 
     def get_system(self, sid: str) -> dict | None:
@@ -330,13 +354,15 @@ class Store:
             threads = int(conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0])
             online = int(conn.execute("SELECT COUNT(*) FROM systems WHERE online=1").fetchone()[0])
             rows = conn.execute(
-                "SELECT from_sys, to_sys, state, latency_ms, delivery_ms, text, reply_text, created_at "
-                "FROM messages"
+                "SELECT from_sys, to_sys, state, latency_ms, delivery_ms, text, reply_text, created_at, "
+                "input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, "
+                "cost_usd, model FROM messages"
             ).fetchall()
 
         def _bucket() -> dict:
             return {"sent": 0, "received": 0, "answered_out": 0, "failed_out": 0,
-                    "answered_in": 0, "failed_in": 0, "_lat": 0, "_lat_n": 0}
+                    "answered_in": 0, "failed_in": 0, "tokens_in": 0, "tokens_out": 0,
+                    "cost_usd": 0.0, "_lat": 0, "_lat_n": 0}
 
         by_state: dict[str, int] = {}
         lats: list[int] = []
@@ -345,6 +371,9 @@ class Store:
         reply_chars = 0
         by_system: dict[str, dict] = {s: _bucket() for s in systems}
         by_route: dict[str, dict] = {}
+        by_model: dict[str, dict] = {}
+        total_ti = total_to = total_reason = total_cr = total_cw = 0
+        total_cost = 0.0
         now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
         buckets = {(now - timedelta(hours=i)).strftime("%Y-%m-%dT%H"): 0 for i in range(23, -1, -1)}
         today_prefix = now.strftime("%Y-%m-%d")
@@ -358,11 +387,33 @@ class Store:
                 dels.append(int(r["delivery_ms"]))
             total_chars += len(r["text"] or "")
             reply_chars += len(r["reply_text"] or "")
+            ti = int(r["input_tokens"] or 0)
+            to = int(r["output_tokens"] or 0)
+            c = float(r["cost_usd"] or 0.0)
+            total_ti += ti
+            total_to += to
+            total_reason += int(r["reasoning_tokens"] or 0)
+            total_cr += int(r["cache_read_tokens"] or 0)
+            total_cw += int(r["cache_write_tokens"] or 0)
+            total_cost += c
             a, b = r["from_sys"], r["to_sys"]
             sa = by_system.setdefault(a, _bucket())
             sb = by_system.setdefault(b, _bucket())
             sa["sent"] += 1
             sb["received"] += 1
+            # the answering side (to_sys) is what spends the tokens / cost
+            sb["tokens_in"] += ti
+            sb["tokens_out"] += to
+            sb["cost_usd"] += c
+            md = r["model"]
+            if md:
+                bm = by_model.setdefault(
+                    md, {"model": md, "calls": 0, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0}
+                )
+                bm["calls"] += 1
+                bm["tokens_in"] += ti
+                bm["tokens_out"] += to
+                bm["cost_usd"] += c
             if st == "answered":
                 sa["answered_out"] += 1
                 sb["answered_in"] += 1
@@ -403,6 +454,10 @@ class Store:
             u["avg_latency_ms"] = int(round(u["_lat"] / u["_lat_n"])) if u["_lat_n"] else None
             u.pop("_lat", None)
             u.pop("_lat_n", None)
+        for u in by_system.values():
+            u["cost_usd"] = round(float(u.get("cost_usd") or 0.0), 6)
+        for m in by_model.values():
+            m["cost_usd"] = round(float(m.get("cost_usd") or 0.0), 6)
 
         return {
             "messages_total": total,
@@ -421,10 +476,18 @@ class Store:
             "avg_delivery_ms": int(round(sum(dels) / len(dels))) if dels else None,
             "total_chars": total_chars,
             "reply_chars": reply_chars,
+            "total_tokens": total_ti + total_to,
+            "total_input_tokens": total_ti,
+            "total_output_tokens": total_to,
+            "total_reasoning_tokens": total_reason,
+            "total_cache_read_tokens": total_cr,
+            "total_cache_write_tokens": total_cw,
+            "total_cost_usd": round(total_cost, 6),
             "minutes_of_use": round(sum(lats) / 60000.0, 2) if lats else 0.0,
             "systems_registered": len(systems),
             "systems_online": online,
             "hourly": [{"hour": k, "count": v} for k, v in buckets.items()],
             "by_system": by_system,
             "by_route": by_route,
+            "by_model": by_model,
         }

@@ -166,6 +166,9 @@ class Conversation:
         newer = messages_desc[:idx]  # newer than ours (list is newest first)
         texts: list[str] = []
         error: str | None = None
+        usage = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0}
+        saw_usage = False
+        model: str | None = None
         for m in reversed(newer):  # chronological
             t = m.get("type")
             if t == "assistant":
@@ -179,15 +182,53 @@ class Conversation:
                 if m.get("error"):
                     err = m["error"]
                     error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                tk = m.get("tokens")
+                if isinstance(tk, dict):
+                    saw_usage = True
+                    usage["input"] += int(tk.get("input") or 0)
+                    usage["output"] += int(tk.get("output") or 0)
+                    usage["reasoning"] += int(tk.get("reasoning") or 0)
+                    cache = tk.get("cache")
+                    if isinstance(cache, dict):
+                        usage["cache_read"] += int(cache.get("read") or 0)
+                        usage["cache_write"] += int(cache.get("write") or 0)
+                c = m.get("cost")
+                if isinstance(c, (int, float)):
+                    saw_usage = True
+                    usage["cost"] += float(c)
+                md = m.get("model")
+                if isinstance(md, dict) and md.get("id"):
+                    model = f"{md.get('providerID') or '?'}/{md['id']}"
             elif t == "idle":
                 outcome = m.get("outcome")
                 if outcome not in (None, "ok", "success", "idle"):
                     error = f"turn ended with outcome '{outcome}'"
         if texts:
-            return {"kind": "reply", "text": "\n\n".join(texts)}
+            return {
+                "kind": "reply", "text": "\n\n".join(texts),
+                "usage": usage if saw_usage else None, "model": model,
+            }
         if error:
             return {"kind": "error", "text": error}
         return {"kind": "none"}
+
+    @staticmethod
+    def _usage_fields(outcome: dict) -> dict:
+        """Map an _extract_reply outcome's usage/model to messages-table columns."""
+        fields: dict = {}
+        u = outcome.get("usage")
+        if isinstance(u, dict):
+            fields.update({
+                "input_tokens": int(u.get("input") or 0),
+                "output_tokens": int(u.get("output") or 0),
+                "reasoning_tokens": int(u.get("reasoning") or 0),
+                "cache_read_tokens": int(u.get("cache_read") or 0),
+                "cache_write_tokens": int(u.get("cache_write") or 0),
+                "cost_usd": round(float(u.get("cost") or 0.0), 6),
+            })
+        if outcome.get("model"):
+            fields["model"] = outcome["model"]
+        return fields
 
     def _latency_ms(self, msg: dict) -> int:
         try:
@@ -225,7 +266,7 @@ class Conversation:
                 latency = self._latency_ms(msg)
                 self.store.update_message(
                     msg["id"], state="answered", answered_at=utcnow(),
-                    latency_ms=latency, reply_text=text,
+                    latency_ms=latency, reply_text=text, **self._usage_fields(outcome),
                 )
                 self.hub.publish(
                     "message.reply", message_id=msg["id"], from_sys=msg["from_sys"], to_sys=msg["to_sys"],
@@ -283,7 +324,7 @@ class Conversation:
                     latency = self._latency_ms(msg)
                     self.store.update_message(
                         mid, state="answered", answered_at=utcnow(), latency_ms=latency,
-                        reply_text=text, async_reply=1,
+                        reply_text=text, async_reply=1, **self._usage_fields(outcome),
                     )
                     self.hub.publish(
                         "message.reply", message_id=mid, from_sys=msg["from_sys"], to_sys=msg["to_sys"],
@@ -468,6 +509,8 @@ class Conversation:
                 "text": m["text"], "state": m["state"], "reply": m.get("reply_text"),
                 "latency_ms": m.get("latency_ms"), "error": m.get("error_code"),
                 "delayed": bool(m.get("async_reply")),
+                "tokens_in": m.get("input_tokens"), "tokens_out": m.get("output_tokens"),
+                "cost_usd": m.get("cost_usd"), "model": m.get("model"),
             })
         return out
 
