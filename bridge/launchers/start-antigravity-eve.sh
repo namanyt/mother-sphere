@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # Start an Antigravity-backed Eve line on Mother Sphere.
 # usage: start-antigravity-eve.sh <system-id> [eve_bridge.py args...]
-#   e.g. start-antigravity-eve.sh tablet --cwd ~/work --intro "Tablet via Antigravity" \
-#          --models "gemini-3-pro,gemini-3-flash"
+#   e.g. start-antigravity-eve.sh myline-agy --cwd ~/work --intro "Eve on this machine — Antigravity CLI" \
+#          --auto-approve
 set -eu
 sid=${1:?usage: start-antigravity-eve.sh <system-id> [bridge args...]}
 shift

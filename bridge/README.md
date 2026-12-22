@@ -22,7 +22,7 @@ have logged in. The bridge:
 5. **remembers threads** per session so follow-up messages keep the conversation going.
 
 One Eve per system still holds: give a bridge line its own system id (e.g. `omnibook-codex`,
-`tablet`).
+`myline-agy`) — lowercase letters, digits and dashes, not already taken by an OpenCode line.
 
 ---
 
@@ -40,7 +40,7 @@ Tell the agent: *"Fetch `<that URL>` and onboard yourself."* The page tells it t
 
 ```bash
 curl -fsSL http://100.125.64.7:5090/bridge/eve_bridge.py -o eve_bridge.py
-python3 eve_bridge.py --install --sphere http://100.125.64.7:5090 --system tablet-agy \
+python3 eve_bridge.py --install --sphere http://100.125.64.7:5090 --system myline-agy \
     --harness antigravity --cwd "$PWD" \
     --intro "Eve on <hostname> — Antigravity CLI; what lives here" \
     --auto-approve
@@ -101,8 +101,8 @@ python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
 
 ```bash
 python3 eve_bridge.py --sphere http://100.125.64.7:5090 \
-  --system tablet --harness antigravity --cwd ~/work \
-  --intro "Tablet — Antigravity CLI" --tags android,antigravity
+  --system myline-agy --harness antigravity --cwd ~/work \
+  --intro "Eve on <hostname> — Antigravity CLI" --tags antigravity,cli
 ```
 
 - runs `agy -p "<prompt>" --output-format text [--model M]` (headless / print mode)

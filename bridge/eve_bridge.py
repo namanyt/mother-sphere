@@ -53,17 +53,17 @@ harness presets
                placeholders: {prompt} {model}; if {prompt} is absent the prompt goes to stdin
 
 self-install (one command: saves config, installs a per-user service, starts it, verifies online)
-  python3 eve_bridge.py --install --system tablet-agy --harness antigravity --cwd ~/work \\
-      --intro "Tablet - Antigravity CLI" --models "gemini-3-pro,gemini-3-flash" --auto-approve
+  python3 eve_bridge.py --install --system myline-agy --harness antigravity --cwd ~/work \\
+      --intro "Eve on <hostname> - Antigravity CLI" --auto-approve
   ... --dry-run                          preview without changing anything
-  ... --uninstall --system tablet-agy    stop, remove the service, unregister from the switchboard
+  ... --uninstall --system myline-agy    stop, remove the service, unregister from the switchboard
   The installed service simply runs: eve_bridge.py --config ~/.config/eve-bridge/<system>.config.json
 
 foreground examples
   python3 eve_bridge.py --system omnibook --harness codex --cwd ~/work \\
       --introduction "OmniBook - Arch laptop (Codex)" --models "gpt-5.4-codex,gpt-5.4"
-  python3 eve_bridge.py --system tablet --harness antigravity --cwd ~/work \\
-      --introduction "Tablet - Antigravity CLI"
+  python3 eve_bridge.py --system myline-agy --harness antigravity --cwd ~/work \\
+      --introduction "Eve on <hostname> - Antigravity CLI"
   python3 eve_bridge.py --system demo --harness custom \\
       --command-json '["python3","examples/echo_agent.py","--prompt","{prompt}"]'
 """

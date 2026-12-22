@@ -429,10 +429,10 @@ def test_bridge_script_service_plans_and_dry_run(tmp_path, capsys):
 
 async def test_hello_bridge_onboarding_pages(env):
     async with httpx.AsyncClient(base_url=env["base"]) as hc:
-        r = await hc.get("/hello/tablet-agy", params={"harness": "antigravity"})
+        r = await hc.get("/hello/myline-agy", params={"harness": "antigravity"})
         assert r.status_code == 200
         text = r.text
-        assert "bridge line" in text and "`tablet-agy`" in text
+        assert "bridge line" in text and "`myline-agy`" in text
         assert "eve_bridge.py --install" in text and "--harness antigravity" in text
         assert "agy -p" in text and "bridge:antigravity" in text
         assert env["base"] in text
@@ -447,7 +447,7 @@ async def test_hello_bridge_onboarding_pages(env):
         custom = await hc.get("/hello/box", params={"harness": "custom"})
         assert "--harness custom" in custom.text and "--command-json" in custom.text
 
-        generic = await hc.get("/hello/tablet-agy")
+        generic = await hc.get("/hello/myline-agy")
         assert "register_self" in generic.text and "?harness=antigravity" in generic.text
         assert "eve_bridge.py --install" in generic.text
         assert "Not an OpenCode agent" in generic.text
