@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from .errors import EveCallError
+from .errors import EveCallError, error_payload
 from .hub import Hub, utcnow
 from .registry import Registry
 from .store import Store
@@ -83,6 +83,7 @@ class Conversation:
         data = await client.create_session(
             title=f"eve-call · with Eve@{peer}",
             metadata={"eve_call": {"thread_id": thread["id"], "peer": peer}},
+            model=self._parse_model_ref(system.get("model")),
         )
         sid = data.get("id")
         if not sid:
@@ -531,3 +532,134 @@ class Conversation:
                 "notified": bool(m.get("notified")),
             })
         return out
+
+    # -- per-line model selection -------------------------------------------
+    @staticmethod
+    def _parse_model_ref(canonical: str | None) -> dict | None:
+        """'provider/id[#variant]' -> Model.Ref dict ({providerID, id[, variant]})."""
+        if not canonical:
+            return None
+        base, _, variant = str(canonical).partition("#")
+        if "/" not in base:
+            return None
+        provider, mid = base.split("/", 1)
+        ref: dict = {"providerID": provider, "id": mid}
+        if variant:
+            ref["variant"] = variant
+        return ref
+
+    async def list_models_for(self, system_id: str) -> dict:
+        """The model catalog of one system (fetched live from its OpenCode) + its current/default."""
+        system = self.registry.get(system_id)
+        if not system:
+            raise EveCallError("unknown_system", f"no Eve registered for '{system_id}'")
+        client = self.registry.client_for(system)
+        models = await client.list_models()
+        default = None
+        try:
+            default = await client.default_model()
+        except EveCallError:
+            default = None
+        out = []
+        for m in models:
+            if m.get("enabled") is False:
+                continue
+            pid = m.get("providerID") or ""
+            mid = m.get("id") or m.get("modelID") or ""
+            if not pid or not mid:
+                continue
+            variants = [v.get("id") for v in (m.get("variants") or []) if isinstance(v, dict) and v.get("id")]
+            out.append({
+                "ref": f"{pid}/{mid}", "id": mid, "provider": pid,
+                "name": m.get("name") or mid, "variants": variants,
+            })
+        default_ref = None
+        if isinstance(default, dict) and default.get("providerID") and (default.get("id") or default.get("modelID")):
+            default_ref = f"{default['providerID']}/{default.get('id') or default.get('modelID')}"
+        return {"ok": True, "system": system_id, "current": system.get("model"),
+                "default": default_ref, "models": out}
+
+    async def _resolve_model(self, client, system_id: str, model: str | None, variant: str | None):
+        """Resolve user input ('provider/id', bare unique id, '#variant', 'default') against the catalog."""
+        name = (model or "").strip()
+        if name.lower() in ("", "default", "auto"):
+            return None, None
+        base = name
+        if "#" in base:
+            base, _, vpart = base.partition("#")
+            variant = variant or vpart
+        catalog = await client.list_models()
+        cands = []
+        for m in catalog:
+            if m.get("enabled") is False:
+                continue
+            mid = m.get("id") or m.get("modelID") or ""
+            prov = m.get("providerID") or ""
+            if "/" in base:
+                p, i = base.split("/", 1)
+                ok = prov == p and (mid == i or m.get("modelID") == i)
+            else:
+                ok = mid == base or m.get("modelID") == base
+            if ok:
+                cands.append(m)
+        if not cands:
+            raise EveCallError("unknown_model", f"'{name}' is not in {system_id}'s model catalog — call list_models first")
+        if len(cands) > 1:
+            refs = ", ".join(sorted({f"{c.get('providerID')}/{c.get('id') or c.get('modelID')}" for c in cands}))
+            raise EveCallError("ambiguous_model", f"'{name}' matches several models ({refs}) — use provider/id")
+        m = cands[0]
+        mid = m.get("id") or m.get("modelID")
+        prov = m.get("providerID")
+        v_ids = [v.get("id") for v in (m.get("variants") or []) if isinstance(v, dict) and v.get("id")]
+        if variant and variant not in v_ids:
+            raise EveCallError("bad_variant", f"'{variant}' is not a variant of {prov}/{mid} (variants: {', '.join(v_ids) or 'none'})")
+        ref: dict = {"providerID": prov, "id": mid}
+        if variant:
+            ref["variant"] = variant
+        canonical = f"{prov}/{mid}" + (f"#{variant}" if variant else "")
+        return ref, canonical
+
+    async def set_line_model(self, system_id: str, model: str | None, variant: str | None = None) -> dict:
+        """Set (or clear, with 'default') the model a line's Eve uses for Mother Sphere replies."""
+        system = self.registry.get(system_id)
+        if not system:
+            return {"ok": False, "error": "unknown_system", "detail": f"no Eve registered for '{system_id}'"}
+        client = self.registry.client_for(system)
+        try:
+            ref, canonical = await self._resolve_model(client, system_id, model, variant)
+        except EveCallError as e:
+            return error_payload(e)
+
+        warnings: list[str] = []
+        if ref is None:
+            # reset to the instance default: apply that default to existing sessions and clear our setting
+            canonical = None
+            try:
+                default = await client.default_model()
+            except EveCallError as e:
+                default = None
+                warnings.append(f"could not read default model: {e.code}")
+            if isinstance(default, dict) and default.get("providerID") and default.get("id"):
+                ref = {"providerID": default["providerID"], "id": default["id"]}
+
+        switched = 0
+        if ref is not None:
+            for th in self.store.list_threads_for_system(system_id):
+                col = "session_a" if th["system_a"] == system_id else "session_b"
+                sid = th.get(col)
+                if not sid:
+                    continue
+                try:
+                    await client.switch_model(sid, ref)
+                    switched += 1
+                except EveCallError as e:
+                    if e.code == "session_missing":
+                        self.store.set_thread_session(th["id"], col, None)
+                        warnings.append("a thread session was missing — cleared so it gets recreated")
+                    else:
+                        warnings.append(f"switch on a thread session failed: {e.code}")
+
+        self.store.update_system(system_id, model=canonical)
+        self.hub.publish("line.model", system=system_id, model=canonical, switched=switched)
+        return {"ok": True, "system": system_id, "model": canonical,
+                "switched_sessions": switched, "warnings": warnings}

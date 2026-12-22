@@ -39,6 +39,18 @@ class MockState:
         self.info_calls: int = 0
         self.token_usage = {"input": 120, "output": 30, "reasoning": 4, "cache": {"read": 10, "write": 0}}
         self.cost_per_turn = 0.0015
+        self.models = [
+            {"id": "mock", "modelID": "mock", "providerID": "mock", "name": "Mock Chat", "enabled": True,
+             "variants": [{"id": "low", "settings": {}}, {"id": "high", "settings": {}}]},
+            {"id": "mock-pro", "modelID": "mock-pro", "providerID": "mock", "name": "Mock Pro", "enabled": True,
+             "variants": []},
+            {"id": "other", "modelID": "other", "providerID": "otherprov", "name": "Other", "enabled": True,
+             "variants": []},
+            {"id": "twin", "modelID": "twin", "providerID": "provA", "name": "Twin A", "enabled": True, "variants": []},
+            {"id": "twin", "modelID": "twin", "providerID": "provB", "name": "Twin B", "enabled": True, "variants": []},
+        ]
+        self.default_model = {"id": "mock", "modelID": "mock", "providerID": "mock", "name": "Mock Chat"}
+        self.model_switches: list[dict] = []
         self.usage_limits = {
             "workspace": {"id": "ws_demo", "name": "Demo workspace", "usageURL": "https://opencode.ai/console/usage"},
             "go": {
@@ -51,7 +63,7 @@ class MockState:
 
     def add_session(self, sid: str | None = None) -> dict:
         sid = sid or ("ses_" + uuid.uuid4().hex[:12])
-        s: dict = {"id": sid, "title": "", "metadata": {}, "messages": [], "_turn": None}
+        s: dict = {"id": sid, "title": "", "metadata": {}, "model": None, "messages": [], "_turn": None}
         self.sessions[sid] = s
         return s
 
@@ -118,7 +130,27 @@ def create_mock_app(state: MockState) -> FastAPI:
         s = state.add_session()
         s["title"] = body.get("title") or ""
         s["metadata"] = body.get("metadata") or {}
-        return {"data": {"id": s["id"], "title": s["title"], "metadata": s["metadata"], "time": {"created": _now()}}}
+        s["model"] = body.get("model")
+        return {"data": {"id": s["id"], "title": s["title"], "metadata": s["metadata"],
+                         "model": s["model"], "time": {"created": _now()}}}
+
+    @app.get("/api/model")
+    async def list_models():
+        return {"location": {"directory": "."}, "data": state.models}
+
+    @app.get("/api/model/default")
+    async def default_model():
+        return {"location": {"directory": "."}, "data": state.default_model}
+
+    @app.post("/api/session/{sid}/model")
+    async def switch_model(sid: str, request: Request):
+        s = state.sessions.get(sid)
+        if s is None:
+            return JSONResponse({"error": {"message": "session not found"}}, status_code=404)
+        body = await request.json()
+        s["model"] = body.get("model")
+        state.model_switches.append({"session": sid, "model": body.get("model")})
+        return Response(status_code=204)
 
     @app.post("/api/session/{sid}/synthetic")
     async def synthetic(sid: str, request: Request):

@@ -94,6 +94,12 @@ body {
 .card .usage { margin-top: 6px; color: var(--cyan-dim); font-size: 10.5px; letter-spacing: .04em; }
 .card .plan { margin-top: 4px; color: #7fb6d3; font-size: 10.5px; letter-spacing: .04em; }
 .card .plan.limited { color: var(--red); }
+.model-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.model-k { color: var(--muted); font-size: 9.5px; letter-spacing: .12em; }
+.model-cur { color: #7fb6d3; font-size: 10.5px; }
+.model-select { flex: 1; min-width: 0; background: #0a1a2c; color: var(--text); border: 1px solid var(--line); border-radius: 2px; font: inherit; font-size: 10.5px; padding: 2px 4px; outline: none; }
+.model-select:focus { border-color: var(--cyan-dim); }
+.model-select:disabled { opacity: .6; }
 .traffic { border-top: 1px solid var(--line); padding: 6px 12px 8px; background: #08132155; }
 .traffic-head { display: flex; justify-content: space-between; align-items: center; font-size: 10px; letter-spacing: .14em; color: var(--cyan-dim); margin-bottom: 4px; }
 .traffic-bars { display: flex; align-items: flex-end; gap: 3px; height: 44px; }

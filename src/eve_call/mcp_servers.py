@@ -100,6 +100,7 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
                 out.append({
                     "system": s["id"], "label": s["label"], "introduction": s["introduction"],
                     "tags": s["tags"], "status": s.get("status") or "",
+                    "model": s.get("model"),
                     "online": s["online"], "latency_ms": s["latency_ms"],
                     "last_seen_at": s["last_seen_at"],
                 })
@@ -161,6 +162,38 @@ def build_system_server(system_id: str, core: "Core") -> MCPServer:
             _gate(core, system_id)
             rec = core.registry.set_status(system_id, text)
             return json.dumps({"ok": True, "system": system_id, "status": rec.get("status", "")}, ensure_ascii=False)
+        except EveCallError as e:
+            return json.dumps(error_payload(e), ensure_ascii=False)
+
+    @server.tool(
+        description=(
+            "List the AI models available on a system's OpenCode (defaults to your own line): provider/id ref, "
+            "name, variants, plus the line's current selection and the instance default."
+        )
+    )
+    async def list_models(system: str | None = None) -> str:
+        try:
+            _gate(core, system_id)
+            target = (system or system_id).strip().lower()
+            res = await core.conv.list_models_for(target)
+            return json.dumps(res, ensure_ascii=False)
+        except EveCallError as e:
+            return json.dumps(error_payload(e), ensure_ascii=False)
+
+    @server.tool(
+        description=(
+            "Choose which AI model a line (system) uses for Mother Sphere replies — any Eve may set any line, "
+            "including your own. `model` takes 'provider/id' (or a bare unique id), optional '#variant' "
+            "(or the variant arg), or 'default' to reset to the instance default. Validated against the "
+            "system's live model catalog and applied to existing thread sessions right away."
+        )
+    )
+    async def set_model(system: str, model: str, variant: str | None = None) -> str:
+        try:
+            _gate(core, system_id)
+            target = (system or "").strip().lower()
+            res = await core.conv.set_line_model(target, model, variant)
+            return json.dumps(res, ensure_ascii=False)
         except EveCallError as e:
             return json.dumps(error_payload(e), ensure_ascii=False)
 

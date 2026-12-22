@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS systems (
   last_seen_at TEXT,
   oc_version TEXT,
   status TEXT NOT NULL DEFAULT '',
+  model TEXT,
   plan_json TEXT,
   plan_at TEXT,
   registered_at TEXT NOT NULL,
@@ -76,7 +77,7 @@ CREATE TABLE IF NOT EXISTS events (
 
 _SYSTEM_FIELDS = {
     "label", "introduction", "tags", "opencode_url", "opencode_password",
-    "online", "latency_ms", "last_seen_at", "oc_version", "status",
+    "online", "latency_ms", "last_seen_at", "oc_version", "status", "model",
     "plan_json", "plan_at", "registered_at", "updated_at",
 }
 _MESSAGE_FIELDS = {
@@ -118,6 +119,7 @@ class Store:
                 self._ensure_column("messages", col, decl)
             self._ensure_column("systems", "plan_json", "TEXT")
             self._ensure_column("systems", "plan_at", "TEXT")
+            self._ensure_column("systems", "model", "TEXT")
             self._conn.commit()
 
     def _ensure_column(self, table: str, col: str, decl: str) -> None:
@@ -238,6 +240,13 @@ class Store:
         with self._lock:
             self._conn.execute("UPDATE threads SET last_used_at=? WHERE id=?", (ts, tid))
             self._conn.commit()
+
+    def list_threads_for_system(self, system_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM threads WHERE system_a=? OR system_b=?", (system_id, system_id)
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # -- messages (CDR) ----------------------------------------------------
     def insert_message(self, d: dict) -> None:

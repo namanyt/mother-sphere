@@ -58,6 +58,8 @@
         return { cls: "sys", html: `${esc(ev.system)} status: ${esc(ev.status || "—")}` };
       case "notify.sent":
         return { cls: "sys", html: `↳ notification delivered to ${esc(ev.to)}` };
+      case "line.model":
+        return { cls: "sys", html: `${esc(ev.system)} model → ${esc(ev.model || "default")}` };
       default:
         return null;
     }
@@ -101,6 +103,31 @@
     return `<div class="plan${limited ? " limited" : ""}">${parts.join(" · ")}${limited ? " · LIMITED" : ""}</div>`;
   }
 
+  const modelCache = {};
+  const modelLoading = {};
+  function ensureModels(sid) {
+    if (modelCache[sid] || modelLoading[sid]) return;
+    modelLoading[sid] = true;
+    fetch(`/api/models/${encodeURIComponent(sid)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => { if (d && d.ok) modelCache[sid] = d; })
+      .catch(() => {})
+      .finally(() => { modelLoading[sid] = false; renderSystems(); });
+  }
+  function modelRow(s) {
+    ensureModels(s.id);
+    const cache = modelCache[s.id];
+    if (!cache) return `<div class="model-row"><span class="model-k">MODEL</span><span class="model-cur">${esc(s.model || "default")}</span></div>`;
+    const cur = s.model || "";
+    const have = cache.models.some((m) => m.ref === cur);
+    const opts = [`<option value=""${cur === "" ? " selected" : ""}>default${cache.default ? " · " + esc(cache.default) : ""}</option>`];
+    if (cur && !have) opts.push(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
+    for (const m of cache.models) {
+      opts.push(`<option value="${esc(m.ref)}"${cur === m.ref ? " selected" : ""}>${esc(m.name)} — ${esc(m.provider)}</option>`);
+    }
+    return `<div class="model-row"><span class="model-k">MODEL</span><select class="model-select" data-system="${esc(s.id)}">${opts.join("")}</select></div>`;
+  }
+
   function renderSystems() {
     const sys = state.systems;
     $("line-count").textContent = String(sys.length);
@@ -116,6 +143,7 @@
         ${s.status ? `<div class="status">▸ ${esc(s.status)}</div>` : ""}
         ${usageLine(s.id)}
         ${planLine(s.plan)}
+        ${modelRow(s)}
         ${(s.tags || []).length ? `<div class="tags">${s.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
       </div>`).join("");
 
@@ -245,8 +273,25 @@
     renderFeed();
     if (ev.type === "message.sent") pulse(ev.from_sys, ev.to_sys, false);
     if (ev.type === "message.reply") pulse(ev.to_sys, ev.from_sys, true);
+    if (ev.type === "line.model") { delete modelCache[ev.system]; scheduleRefresh(80); return; }
     if (/^(registry\.|presence$|status$|message\.|notify\.)/.test(ev.type)) scheduleRefresh(350);
   }
+
+  document.addEventListener("change", async (e) => {
+    const sel = e.target;
+    if (!sel || !sel.classList || !sel.classList.contains("model-select")) return;
+    const sid = sel.dataset.system;
+    sel.disabled = true;
+    try {
+      const r = await fetch(`/api/models/${encodeURIComponent(sid)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: sel.value || "default" }),
+      });
+      const d = await r.json();
+      if (d && d.ok) { delete modelCache[sid]; scheduleRefresh(80); }
+      else { sel.disabled = false; sel.title = (d && (d.detail || d.error)) || "failed"; }
+    } catch (err) { sel.disabled = false; }
+  });
 
   function connect() {
     const es = new EventSource("/api/events");

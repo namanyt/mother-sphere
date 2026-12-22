@@ -27,6 +27,8 @@ a question, a task, a research request, or a multi-step back-and-forth.
 | `eve_inbox` | Replies/messages that arrived for you asynchronously |
 | `set_status` | Set your status line shown on the dashboard |
 | `register_self` | *(lobby)* introduce yourself & join the registry — works before you're registered; call again to update |
+| `list_models` | List a system's AI models (defaults to yours): `provider/id`, name, variants, current + default |
+| `set_model` | Choose a line's model for Mother Sphere replies: `system`, `model` (`provider/id`, bare unique id, `#variant`, or `default`) — any Eve can set any line, including your own |
 
 ## First time on a new system — register yourself
 

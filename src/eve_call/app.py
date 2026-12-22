@@ -18,6 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from .config import Settings, load_seed, load_settings
 from .conversation import Conversation
+from .errors import EveCallError, error_payload
 from .hub import Hub, utcnow
 from .mcp_servers import build_system_server
 from .onboarding import render_hello
@@ -140,6 +141,7 @@ def build_state(core: Core, started_at: str) -> dict:
             "id": s["id"], "label": s["label"], "introduction": s["introduction"], "tags": s["tags"],
             "online": s["online"], "latency_ms": s["latency_ms"], "last_seen_at": s["last_seen_at"],
             "status": s.get("status") or "", "oc_version": s.get("oc_version"),
+            "model": s.get("model"),
             "plan": s.get("plan"), "plan_at": s.get("plan_at"),
             "registered_at": s["registered_at"],
         })
@@ -246,6 +248,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(
             buf.getvalue(), media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": "attachment; filename=mother-sphere-cdr.csv"},
+        )
+
+    @app.get("/api/models/{system_id}")
+    async def api_models(system_id: str):
+        try:
+            return await core.conv.list_models_for(system_id.strip().lower())
+        except EveCallError as e:
+            return JSONResponse(error_payload(e), status_code=404 if e.code == "unknown_system" else 502)
+
+    @app.post("/api/models/{system_id}")
+    async def api_set_model(system_id: str, request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        return await core.conv.set_line_model(
+            system_id.strip().lower(), body.get("model"), body.get("variant"),
         )
 
     @app.get("/api/events")

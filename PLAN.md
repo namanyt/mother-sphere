@@ -303,6 +303,11 @@ Dockerfile  docker-compose.yml
   fetched on register + presence (`systems.plan`, `plan_at`) → `/api/state`, `/api/stats.plans`; CDR CSV gains
   token/cost/model columns; dashboard footer `TOKENS` + `SPEND`, line usage `TOK … · $…` and
   `GO · roll · wk · mo` meters (red if limited). 19 tests green.
+- **M3.7 — per-line model selection** ✅ — `systems.model` (`provider/id[#variant]`, null = instance default);
+  `list_models(system)` + `set_model(system, model, variant?)` MCP tools (any Eve can set any line, validated
+  against the live `/api/model` catalog; bare unique id ok; `default` resets); `GET/POST /api/models/<system>`
+  for the panel; applied to open thread sessions via `POST /api/session/{id}/model` and passed on session
+  creation; dashboard line cards get a MODEL dropdown; `line.model` event + feed line. 22 tests green.
 - **M4 — deploy** ✅ — Dockerfile/compose (+ static in wheel) → powerbox `~/mother-sphere`, container
   `mother-sphere` up on `:5090` reachable over Tailnet; MAINFRAME + OmniBook both onboarded via `sphere` MCP
   (`mcp.servers.sphere` + skill; real GO plan meters: workspace Personal, roll 5% / wk 11% / mo 41%).

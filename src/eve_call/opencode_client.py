@@ -65,10 +65,31 @@ class OpenCodeClient:
         r = await self._request("GET", "/api/info", retries=0, timeout=timeout)
         return r.json()
 
-    async def create_session(self, title: str, metadata: dict | None = None) -> dict:
+    async def create_session(self, title: str, metadata: dict | None = None, model: dict | None = None) -> dict:
         """POST /api/session — returns the Session.Info dict (with 'id')."""
-        r = await self._request("POST", "/api/session", json={"title": title, "metadata": metadata or {}})
+        body: dict = {"title": title, "metadata": metadata or {}}
+        if model:
+            body["model"] = model
+        r = await self._request("POST", "/api/session", json=body)
         return r.json()["data"]
+
+    async def list_models(self) -> list[dict]:
+        """GET /api/model — the model catalog available on this OpenCode instance."""
+        r = await self._request("GET", "/api/model", retries=0)
+        data = r.json().get("data", [])
+        return data if isinstance(data, list) else []
+
+    async def default_model(self) -> dict | None:
+        """GET /api/model/default — the model used when a session has no explicit selection."""
+        r = await self._request("GET", "/api/model/default", retries=0)
+        data = r.json().get("data")
+        return data if isinstance(data, dict) else None
+
+    async def switch_model(self, session_id: str, model: dict) -> None:
+        """POST /api/session/{id}/model — switch the session's model from its next model call on."""
+        await self._request(
+            "POST", f"/api/session/{session_id}/model", json={"model": model}, ok_codes=(200, 204),
+        )
 
     async def synthetic(
         self, session_id: str, *, message_id: str, text: str, description: str,
